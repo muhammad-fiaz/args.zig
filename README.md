@@ -56,7 +56,6 @@ A production-grade, high-performance command-line argument parsing library for Z
 - For **Sqlite** support, check out **[sqlite.zig](https://github.com/muhammad-fiaz/sqlite.zig)**.
 - For **Simplified Build.zig** support, check out **[build.zig](https://github.com/muhammad-fiaz/buildx.zig)**.
 
-⭐ **If you love `args.zig`, make sure to give it a star!**
 
 ## Features
 
