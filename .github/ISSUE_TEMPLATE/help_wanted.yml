@@ -25,4 +25,4 @@ body:
     id: version
     attributes:
       label: args.zig Version
-      placeholder: v0.0.1
+      placeholder: v0.1.0

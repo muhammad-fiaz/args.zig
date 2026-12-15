@@ -72,7 +72,6 @@ pub const ErrorContext = struct {
     argument: ?[]const u8 = null,
     value: ?[]const u8 = null,
     expected: ?[]const u8 = null,
-    position: ?usize = null,
     message: ?[]const u8 = null,
     suggestion: ?[]const u8 = null,
 

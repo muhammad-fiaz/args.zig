@@ -11,7 +11,7 @@ pub fn main(init: std.process.Init) !void {
     // 1. permissive mode + exit_on_error (useless exit_on_error)
     // 2. use_colors + silent_errors (wasted ANSI codes)
     // 3. suggest_closest + max_distance=0 (no suggestions will be shown)
-    const cfg = args.Config{
+    const cfg: args.Config = .{
         .parsing_mode = .permissive,
         .exit_on_error = true,
         .use_colors = true,

@@ -1,7 +1,8 @@
 //! Argument schema definitions for args.zig.
-//! Minimum Zig version: 0.16.0
+//! Minimum Zig version: 0.17.0
 
 const std = @import("std");
+const z = @import("zigantic");
 const types = @import("types.zig");
 const validation = @import("validation.zig");
 const utils = @import("utils.zig");
@@ -21,33 +22,21 @@ pub const RequiredIf = struct {
     when_value: ?[]const u8 = null,
 };
 
-/// Derives specific arguments from a struct type.
-/// Compatible with Zig 0.16 (builtin.Type.Struct.fields) and
-/// Zig 0.17 (lang.Type.Struct.field_names / field_types / field_attrs).
+/// Derives argument specifications from a struct type at compile time.
+/// Uses Zig 0.17's `lang.Type.Struct` representation (`field_names`,
+/// `field_types`, `field_attrs`).
 pub fn deriveOptions(comptime T: type) []const ArgSpec {
     if (@typeInfo(T) != .@"struct") @compileError("deriveOptions requires a struct type, found " ++ @typeName(T));
 
-    // Normalise the two stdlib representations into a single field count.
     const info = @typeInfo(T).@"struct";
-    const field_count = comptime if (@hasField(@TypeOf(info), "fields"))
-        info.fields.len
-    else
-        info.field_names.len;
+    const field_count = info.field_names.len;
 
     comptime var specs: [field_count]ArgSpec = undefined;
 
     comptime var i: usize = 0;
     inline while (i < field_count) : (i += 1) {
-        // Extract field name and type in a version-compatible way.
-        const field_name: []const u8 = if (@hasField(@TypeOf(info), "fields"))
-            info.fields[i].name
-        else
-            info.field_names[i];
-
-        const FieldType: type = if (@hasField(@TypeOf(info), "fields"))
-            info.fields[i].type
-        else
-            info.field_types[i];
+        const field_name: []const u8 = info.field_names[i];
+        const FieldType: type = info.field_types[i];
 
         const kebab_name = comptime blk: {
             var buf: [field_name.len]u8 = undefined;
@@ -88,40 +77,21 @@ pub fn deriveOptions(comptime T: type) []const ArgSpec {
         const is_optional = @typeInfo(FieldType) == .optional;
 
         // Detect if the struct field has a default value.
-        // Zig 0.16: info.fields[i] has .default_value_ptr or .default_value
-        // Zig 0.17: info.field_attrs[i].default_value_ptr
-        const has_fields = @hasField(@TypeOf(info), "fields");
-        const default_value_ptr: ?*const anyopaque = if (has_fields) blk: {
-            const field = info.fields[i];
-            const FT = @TypeOf(field);
-            if (@hasField(FT, "default_value_ptr"))
-                break :blk field.default_value_ptr
-            else
-                break :blk field.default_value;
-        } else info.field_attrs[i].default_value_ptr;
-        const has_default = default_value_ptr != null;
+        const has_default = info.field_attrs[i].default_value_ptr != null;
 
         // For non-optional fields that have a struct-level default, convert
         // the default to a string so the parser applies it automatically.
         const default_str: ?[]const u8 = if (!has_default or is_optional) null else blk: {
-            const typed_val: FieldType = if (has_fields) blk2: {
-                const field = info.fields[i];
-                const FT = @TypeOf(field);
-                const ptr: *const anyopaque = if (@hasField(FT, "default_value_ptr"))
-                    field.default_value_ptr.?
-                else
-                    field.default_value.?;
-                break :blk2 @as(*const FieldType, @ptrCast(@alignCast(ptr))).*;
-            } else info.field_attrs[i].defaultValue(FieldType) orelse unreachable;
+            const typed_val: FieldType = info.field_attrs[i].defaultValue(FieldType) orelse unreachable;
 
             break :blk switch (FieldType) {
                 []const u8 => typed_val,
                 bool => if (typed_val) "true" else "false",
-                i32 => std.fmt.comptimePrint("{}", .{typed_val}),
-                i64 => std.fmt.comptimePrint("{}", .{typed_val}),
-                u32 => std.fmt.comptimePrint("{}", .{typed_val}),
-                u64 => std.fmt.comptimePrint("{}", .{typed_val}),
-                usize => std.fmt.comptimePrint("{}", .{typed_val}),
+                i32 => std.fmt.comptimePrint("{d}", .{typed_val}),
+                i64 => std.fmt.comptimePrint("{d}", .{typed_val}),
+                u32 => std.fmt.comptimePrint("{d}", .{typed_val}),
+                u64 => std.fmt.comptimePrint("{d}", .{typed_val}),
+                usize => std.fmt.comptimePrint("{d}", .{typed_val}),
                 f32 => std.fmt.comptimePrint("{d}", .{typed_val}),
                 f64 => std.fmt.comptimePrint("{d}", .{typed_val}),
                 else => if (@typeInfo(FieldType) == .@"enum")
@@ -184,6 +154,11 @@ pub const ArgSpec = struct {
     requires: []const []const u8 = &.{},
     /// Conditions under which this argument becomes required.
     required_if: []const RequiredIf = &.{},
+    /// Long-option prefix captured by `addPrefixOption` (for example `--with-`).
+    /// When set, `--<prefix><suffix>` stores `<suffix>` under the destination.
+    prefix: ?[]const u8 = null,
+    /// Fixed value stored instead of the captured suffix for prefix options.
+    prefix_store_value: ?[]const u8 = null,
 
     /// Get the destination name for storing the value.
     pub fn getDestination(self: *const ArgSpec) []const u8 {
@@ -211,11 +186,40 @@ pub const ArgSpec = struct {
         return self.choices.len > 0;
     }
 
-    /// Check if this argument has expected values.
-    pub fn hasExpect(self: *const ArgSpec) bool {
-        return self.expect.len > 0;
+    /// Returns true when the specification satisfies its structural invariants
+    /// (non-empty names, long names, metavars, destinations, environment
+    /// variables, aliases, choices and expected values).
+    pub fn isValid(self: *const ArgSpec) bool {
+        // Validate on a stack-backed allocator so the common path stays
+        // allocation-free; fall back only for unusually large schemas.
+        var scratch: [4096]u8 = undefined;
+        var fba = std.heap.FixedBufferAllocator.init(&scratch);
+        var issues = z.validate(ArgSpecSchema, fba.allocator(), self.*, .{}) catch |err| switch (err) {
+            error.OutOfMemory => return self.isValidHeap(),
+        };
+        defer issues.deinit();
+        return issues.isEmpty();
+    }
+
+    fn isValidHeap(self: *const ArgSpec) bool {
+        var issues = z.validate(ArgSpecSchema, std.heap.page_allocator, self.*, .{}) catch return false;
+        defer issues.deinit();
+        return issues.isEmpty();
     }
 };
+
+/// Internal schema for the structural invariants of `ArgSpec`. Fields without
+/// a schema keep their struct-level defaults because of `partial`.
+const ArgSpecSchema = z.object(ArgSpec, .{
+    .name = z.string(.{ .min = 1 }),
+    .long = z.optional(z.string(.{ .min = 1 })),
+    .metavar = z.optional(z.string(.{ .min = 1 })),
+    .dest = z.optional(z.string(.{ .min = 1 })),
+    .env_var = z.optional(z.string(.{ .min = 1 })),
+    .aliases = z.array(z.string(.{ .min = 1 }), .{}),
+    .choices = z.array(z.string(.{ .min = 1 }), .{}),
+    .expect = z.array(z.string(.{ .min = 1 }), .{}),
+}, .{ .partial = true });
 
 /// Specification for a subcommand.
 pub const SubcommandSpec = struct {
@@ -240,13 +244,8 @@ pub const SubcommandSpec = struct {
 pub const ArgumentGroup = struct {
     name: []const u8,
     description: ?[]const u8 = null,
-    args: std.ArrayList(ArgSpec) = .empty,
     exclusive: bool = false,
     required: bool = false,
-
-    pub fn deinit(self: *ArgumentGroup, allocator: std.mem.Allocator) void {
-        self.args.deinit(allocator);
-    }
 };
 
 /// Full command specification.
@@ -266,20 +265,6 @@ pub const CommandSpec = struct {
     /// may be provided at parse time.
     mutual_exclusions: []const []const []const u8 = &.{},
 
-    /// Get required arguments count.
-    pub fn requiredArgCount(self: *const CommandSpec) usize {
-        var count: usize = 0;
-        for (self.args) |arg| {
-            if (arg.required) count += 1;
-        }
-        return count;
-    }
-
-    /// Get positional arguments.
-    pub fn getPositionalArgs(self: *const CommandSpec) []const ArgSpec {
-        return self.args; // Simplified
-    }
-
     /// Check if command has subcommands.
     pub fn hasSubcommands(self: *const CommandSpec) bool {
         return self.subcommands.len > 0;
@@ -293,7 +278,6 @@ pub const SchemaBuilder = struct {
     version: ?[]const u8 = null,
     description: ?[]const u8 = null,
     args: std.ArrayList(ArgSpec),
-    groups: std.ArrayList(ArgumentGroup),
     subcommands: std.ArrayList(SubcommandSpec),
     epilog: ?[]const u8 = null,
     add_help: bool = true,
@@ -304,15 +288,12 @@ pub const SchemaBuilder = struct {
             .allocator = allocator,
             .name = name,
             .args = .empty,
-            .groups = .empty,
             .subcommands = .empty,
         };
     }
 
     pub fn deinit(self: *SchemaBuilder) void {
         self.args.deinit(self.allocator);
-        for (self.groups.items) |*g| g.deinit(self.allocator);
-        self.groups.deinit(self.allocator);
         self.subcommands.deinit(self.allocator);
     }
 
@@ -378,7 +359,6 @@ pub const SchemaBuilder = struct {
             .version = self.version,
             .description = self.description,
             .args = self.args.items,
-            .groups = self.groups.items,
             .subcommands = self.subcommands.items,
             .epilog = self.epilog,
             .add_help = self.add_help,
@@ -386,6 +366,43 @@ pub const SchemaBuilder = struct {
         };
     }
 };
+
+test "ArgSpec.isValid accepts a valid specification" {
+    const spec = ArgSpec{
+        .name = "output",
+        .short = 'o',
+        .long = "output",
+    };
+    try std.testing.expect(spec.isValid());
+}
+
+test "ArgSpec.isValid rejects an empty name" {
+    const spec = ArgSpec{ .name = "" };
+    try std.testing.expect(!spec.isValid());
+}
+
+test "ArgSpec.isValid rejects empty entries in lists" {
+    const empty_long = ArgSpec{ .name = "output", .long = "" };
+    try std.testing.expect(!empty_long.isValid());
+
+    const empty_alias = ArgSpec{
+        .name = "output",
+        .aliases = &[_][]const u8{ "o", "" },
+    };
+    try std.testing.expect(!empty_alias.isValid());
+
+    const empty_choice = ArgSpec{
+        .name = "mode",
+        .choices = &[_][]const u8{ "fast", "" },
+    };
+    try std.testing.expect(!empty_choice.isValid());
+
+    const empty_expect = ArgSpec{
+        .name = "value",
+        .expect = &[_][]const u8{""},
+    };
+    try std.testing.expect(!empty_expect.isValid());
+}
 
 test "ArgSpec.getDestination" {
     const spec1 = ArgSpec{ .name = "verbose", .long = "verbose", .dest = "is_verbose" };

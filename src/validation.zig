@@ -1,6 +1,7 @@
 //! Value validation and parsing for args.zig.
 
 const std = @import("std");
+const z = @import("zigantic");
 const types = @import("types.zig");
 const utils = @import("utils.zig");
 const constants = @import("constants.zig");
@@ -18,6 +19,26 @@ pub const DecodedValue = struct {
         if (self.owned) |buf| allocator.free(buf);
     }
 };
+
+/// Validates a string against an internal zigantic schema. The schema is an
+/// implementation detail and never appears in the public API. Validation runs
+/// on a stack-backed allocator so the common path performs no heap allocation.
+fn conformsTo(comptime S: type, value: []const u8) bool {
+    var scratch: [4096]u8 = undefined;
+    var fba = std.heap.FixedBufferAllocator.init(&scratch);
+    var issues = z.validate(S, fba.allocator(), value, .{}) catch |err| switch (err) {
+        error.OutOfMemory => return conformsToHeap(S, value),
+    };
+    defer issues.deinit();
+    return issues.isEmpty();
+}
+
+/// Fallback for schemas that exceed the stack scratch buffer.
+fn conformsToHeap(comptime S: type, value: []const u8) bool {
+    var issues = z.validate(S, std.heap.page_allocator, value, .{}) catch return false;
+    defer issues.deinit();
+    return issues.isEmpty();
+}
 
 /// Decode a value according to the requested decode mode.
 /// For `.none`, the original slice is returned with no allocation.
@@ -107,14 +128,18 @@ pub fn validateAbsolutePath(path: []const u8) bool {
 
 /// Check if a path exists and is a regular file.
 pub fn validateFileExists(io: std.Io, path: []const u8) bool {
-    const stat = std.Io.Dir.cwd().statFile(io, path, .{}) catch return false;
-    return stat.kind == .file;
+    return pathKind(io, path) == .file;
 }
 
 /// Check if a path exists and is a directory.
 pub fn validateDirectoryExists(io: std.Io, path: []const u8) bool {
-    const stat = std.Io.Dir.cwd().statFile(io, path, .{}) catch return false;
-    return stat.kind == .directory;
+    return pathKind(io, path) == .directory;
+}
+
+/// Returns the kind of the filesystem entry at `path`, or null if it does not exist.
+fn pathKind(io: std.Io, path: []const u8) ?std.Io.File.Kind {
+    const stat = std.Io.Dir.cwd().statFile(io, path, .{}) catch return null;
+    return stat.kind;
 }
 
 /// Returns the extension portion without the dot (e.g. "json" for "a/b/c.json").
@@ -160,145 +185,51 @@ pub fn validateFileName(file_name: []const u8) bool {
     return true;
 }
 
-/// Basic email format validation for common CLI input checks.
+/// Validates an email address using the internal zigantic schema.
 pub fn validateEmailAddress(value: []const u8) bool {
-    const at_index = std.mem.indexOfScalar(u8, value, '@') orelse return false;
-    if (at_index == 0 or at_index + 1 >= value.len) return false;
-    if (std.mem.lastIndexOfScalar(u8, value, '@') != at_index) return false;
-
-    const local = value[0..at_index];
-    const domain = value[at_index + 1 ..];
-
-    for (local) |c| {
-        if (std.ascii.isAlphanumeric(c)) continue;
-        if (c == '.' or c == '_' or c == '%' or c == '+' or c == '-') continue;
-        return false;
-    }
-
-    var has_dot = false;
-    for (domain) |c| {
-        if (std.ascii.isAlphanumeric(c)) continue;
-        if (c == '.') {
-            has_dot = true;
-            continue;
-        }
-        if (c == '-') continue;
-        return false;
-    }
-
-    if (!has_dot) return false;
-    if (domain[0] == '.' or domain[domain.len - 1] == '.') return false;
-    return true;
+    return conformsTo(z.email(.{}), value);
 }
 
 /// Validates `http://` and `https://` URL inputs for command-line options.
 pub fn validateHttpUrl(value: []const u8) bool {
-    const http_prefix = "http://";
-    const https_prefix = "https://";
+    const uri = std.Uri.parse(value) catch return false;
+    if (!std.ascii.eqlIgnoreCase(uri.scheme, "http") and
+        !std.ascii.eqlIgnoreCase(uri.scheme, "https")) return false;
 
-    const rest = if (std.ascii.startsWithIgnoreCase(value, http_prefix))
-        value[http_prefix.len..]
-    else if (std.ascii.startsWithIgnoreCase(value, https_prefix))
-        value[https_prefix.len..]
+    const host_component = uri.host orelse return false;
+    const raw_host = switch (host_component) {
+        .raw => |raw| raw,
+        .percent_encoded => |encoded| encoded,
+    };
+    if (raw_host.len == 0) return false;
+
+    // std.Uri keeps the brackets around IPv6 literals; validators expect the bare address.
+    const host = if (raw_host.len >= 2 and raw_host[0] == '[' and raw_host[raw_host.len - 1] == ']')
+        raw_host[1 .. raw_host.len - 1]
     else
-        return false;
+        raw_host;
 
-    if (rest.len == 0) return false;
-
-    const separator_index = std.mem.indexOfAny(u8, rest, "/?#") orelse rest.len;
-    const host = rest[0..separator_index];
-    if (host.len == 0) return false;
-
-    for (host) |c| {
-        if (std.ascii.isAlphanumeric(c)) continue;
-        if (c == '.' or c == '-' or c == ':' or c == '[' or c == ']') continue;
-        return false;
-    }
-
-    return true;
+    return validateHostName(host) or validateIPv4Address(host) or validateIPv6Address(host);
 }
 
 /// Validates dotted IPv4 address strings (e.g. `192.168.1.10`).
 pub fn validateIPv4Address(value: []const u8) bool {
-    var it = std.mem.splitScalar(u8, value, '.');
-    var count: usize = 0;
-
-    while (it.next()) |part| {
-        if (part.len == 0) return false;
-        var number: u16 = 0;
-
-        for (part) |c| {
-            if (!std.ascii.isDigit(c)) return false;
-            number = number * 10 + (c - '0');
-            if (number > 255) return false;
-        }
-
-        count += 1;
-    }
-
-    return count == 4;
+    return conformsTo(z.ipv4(.{}), value);
 }
 
 /// Validates canonical UUID strings (`xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`).
 pub fn validateUuid(value: []const u8) bool {
-    if (value.len != 36) return false;
-
-    for (value, 0..) |c, idx| {
-        if (idx == 8 or idx == 13 or idx == 18 or idx == 23) {
-            if (c != '-') return false;
-            continue;
-        }
-
-        if (!std.ascii.isHex(c)) return false;
-    }
-
-    return true;
-}
-
-fn isLeapYear(year: i32) bool {
-    if (@mod(year, 400) == 0) return true;
-    if (@mod(year, 100) == 0) return false;
-    return @mod(year, 4) == 0;
+    return conformsTo(z.uuid(.{}), value);
 }
 
 /// Validates `YYYY-MM-DD` format dates.
 pub fn validateIsoDate(value: []const u8) bool {
-    if (value.len != 10) return false;
-    if (value[4] != '-' or value[7] != '-') return false;
-
-    const year = std.fmt.parseInt(i32, value[0..4], 10) catch return false;
-    const month = std.fmt.parseInt(u8, value[5..7], 10) catch return false;
-    const day = std.fmt.parseInt(u8, value[8..10], 10) catch return false;
-
-    if (month < 1 or month > 12) return false;
-    if (day < 1) return false;
-
-    const max_day: u8 = switch (month) {
-        1, 3, 5, 7, 8, 10, 12 => 31,
-        4, 6, 9, 11 => 30,
-        2 => if (isLeapYear(year)) 29 else 28,
-        else => return false,
-    };
-
-    return day <= max_day;
+    return conformsTo(z.isoDate(.{}), value);
 }
 
-/// Validates `YYYY-MM-DDTHH:MM:SS` or `YYYY-MM-DDTHH:MM:SSZ` timestamps.
+/// Validates ISO 8601 date-time values (for example `YYYY-MM-DDTHH:MM:SS`).
 pub fn validateIsoDateTime(value: []const u8) bool {
-    const has_z = value.len == 20 and value[value.len - 1] == 'Z';
-    if (!(value.len == 19 or has_z)) return false;
-
-    const base = if (has_z) value[0 .. value.len - 1] else value;
-
-    if (base[10] != 'T') return false;
-    if (!validateIsoDate(base[0..10])) return false;
-    if (base[13] != ':' or base[16] != ':') return false;
-
-    const hour = std.fmt.parseInt(u8, base[11..13], 10) catch return false;
-    const minute = std.fmt.parseInt(u8, base[14..16], 10) catch return false;
-    const second = std.fmt.parseInt(u8, base[17..19], 10) catch return false;
-
-    return hour <= 23 and minute <= 59 and second <= 59;
+    return conformsTo(z.isoDateTime(.{}), value);
 }
 
 /// Validates that a string is valid JSON text.
@@ -306,8 +237,7 @@ pub fn validateJsonValue(value: []const u8) bool {
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena.deinit();
 
-    const parsed = std.json.parseFromSlice(std.json.Value, arena.allocator(), value, .{}) catch return false;
-    _ = parsed;
+    _ = std.json.parseFromSlice(std.json.Value, arena.allocator(), value, .{}) catch return false;
     return true;
 }
 
@@ -320,23 +250,9 @@ pub fn validateYear(value: []const u8) bool {
     return true;
 }
 
-/// Validates time in 24-hour format: `HH:MM` or `HH:MM:SS`.
+/// Validates 24-hour clock times (`HH:MM`, `HH:MM:SS`, and ISO 8601 variants).
 pub fn validateTime24(value: []const u8) bool {
-    if (!(value.len == 5 or value.len == 8)) return false;
-    if (value[2] != ':') return false;
-
-    const hour = std.fmt.parseInt(u8, value[0..2], 10) catch return false;
-    const minute = std.fmt.parseInt(u8, value[3..5], 10) catch return false;
-
-    if (hour > 23 or minute > 59) return false;
-
-    if (value.len == 8) {
-        if (value[5] != ':') return false;
-        const second = std.fmt.parseInt(u8, value[6..8], 10) catch return false;
-        if (second > 59) return false;
-    }
-
-    return true;
+    return conformsTo(z.isoTime(.{}), value);
 }
 
 /// Validates Unix timestamp (positive integer, reasonable range up to year 2100).
@@ -370,19 +286,9 @@ pub fn validateDateFlexible(value: []const u8) bool {
     return false;
 }
 
-/// Validates hostnames using common DNS label constraints.
+/// Validates hostnames using the standard library's DNS name rules.
 pub fn validateHostName(value: []const u8) bool {
-    if (value.len == 0 or value.len > 253) return false;
-
-    var it = std.mem.splitScalar(u8, value, '.');
-    while (it.next()) |label| {
-        if (label.len == 0 or label.len > 63) return false;
-        if (!std.ascii.isAlphanumeric(label[0]) or !std.ascii.isAlphanumeric(label[label.len - 1])) return false;
-        for (label) |c| {
-            if (!std.ascii.isAlphanumeric(c) and c != '-') return false;
-        }
-    }
-
+    std.Io.net.HostName.validate(value) catch return false;
     return true;
 }
 
@@ -394,93 +300,51 @@ pub fn validatePort(value: []const u8) bool {
 
 /// Validates IPv6 address literals (compressed and mixed forms).
 pub fn validateIPv6Address(value: []const u8) bool {
-    if (value.len < 2) return false;
-
-    var has_colon = false;
-    for (value) |c| {
-        if (std.ascii.isHex(c)) continue;
-        if (c == ':') {
-            has_colon = true;
-            continue;
-        }
-        if (c == '.') continue;
-        return false;
-    }
-    return has_colon;
+    return conformsTo(z.ipv6(.{}), value);
 }
 
-/// Validates hex color codes (`#RGB`, `#RRGGBB`, `#RGBA`, `#RRGGBBAA`).
+/// Validates hex color codes (`#RGB`, `#RGBA`, `#RRGGBB`, `#RRGGBBAA`).
 pub fn validateHexColor(value: []const u8) bool {
     if (value.len < 2 or value[0] != '#') return false;
     const hex = value[1..];
-    if (hex.len != 3 and hex.len != 4 and hex.len != 6 and hex.len != 8) return false;
-    for (hex) |c| {
-        if (!std.ascii.isHex(c)) return false;
+    if (hex.len == 4) {
+        // zigantic's hex-color schema does not accept the 4-digit RGBA form.
+        for (hex) |c| {
+            if (!std.ascii.isHex(c)) return false;
+        }
+        return true;
     }
-    return true;
+    return conformsTo(z.hexColor(.{}), value);
 }
 
 /// Validates semantic version strings (`MAJOR.MINOR.PATCH` with optional pre-release/build).
 pub fn validateSemver(value: []const u8) bool {
-    if (value.len == 0) return false;
-    _ = std.SemanticVersion.parse(value) catch return false;
-    return true;
+    return conformsTo(z.semver(.{}), value);
 }
 
 /// Validates base64 encoded strings.
 pub fn validateBase64(value: []const u8) bool {
-    if (value.len == 0) return false;
-    const decoder = std.base64.standard.Decoder;
-    const decoded_len = decoder.calcSizeForSlice(value) catch return false;
-    // 4 KB covers virtually all CLI-passed base64 values with zero heap use.
-    var stack_buf: [4096]u8 = undefined;
-    if (decoded_len <= stack_buf.len) {
-        decoder.decode(stack_buf[0..decoded_len], value) catch return false;
-        return true;
-    }
-    // For unusually large values fall back to the page allocator.
-    // std.heap.stackFallback was removed in Zig 0.17, so we go direct.
-    const decoded = std.heap.page_allocator.alloc(u8, decoded_len) catch return false;
-    defer std.heap.page_allocator.free(decoded);
-    decoder.decode(decoded, value) catch return false;
-    return true;
+    return conformsTo(z.base64(.{}), value);
 }
 
 /// Validates MAC addresses (`XX:XX:XX:XX:XX:XX` or `XX-XX-XX-XX-XX-XX`).
 pub fn validateMacAddress(value: []const u8) bool {
-    if (value.len != 17) return false;
-    const sep = value[2];
-    if (sep != ':' and sep != '-') return false;
-    for (0..6) |i| {
-        const offset = i * 3;
-        if (!std.ascii.isHex(value[offset]) or !std.ascii.isHex(value[offset + 1])) return false;
-        if (i < 5 and value[offset + 2] != sep) return false;
-    }
-    return true;
+    return conformsTo(z.macAddress(.{}), value);
 }
 
 /// Validates that a string contains only ASCII characters.
 pub fn validateAsciiOnly(value: []const u8) bool {
-    for (value) |c| {
-        if (!std.ascii.isAscii(c)) return false;
-    }
-    return true;
+    return conformsTo(z.string(.{ .charset = .ascii }), value);
 }
 
 /// Validates that a string is all lowercase ASCII.
 pub fn validateLowercase(value: []const u8) bool {
-    for (value) |c| {
-        if (std.ascii.isUpper(c)) return false;
-    }
-    return true;
+    return conformsTo(z.string(.{ .case = .lower }), value);
 }
 
 /// Validates that a string is all uppercase ASCII.
 pub fn validateUppercase(value: []const u8) bool {
-    for (value) |c| {
-        if (std.ascii.isLower(c)) return false;
-    }
-    return true;
+    return conformsTo(z.string(.{ .case = .upper }), value);
 }
 
 /// Validates host:port endpoint values.
@@ -572,18 +436,16 @@ pub const Validators = struct {
     /// Validates that value contains only alphanumeric characters.
     pub fn alphanumeric(io: std.Io, value: []const u8) ValidationResult {
         _ = io;
-        for (value) |c| {
-            if (!std.ascii.isAlphanumeric(c)) return .{ .err = constants.ValidationMessages.must_be_alphanumeric };
-        }
+        if (!conformsTo(z.string(.{ .charset = .alphanumeric }), value))
+            return .{ .err = constants.ValidationMessages.must_be_alphanumeric };
         return .{ .ok = {} };
     }
 
     /// Validates that value contains only digits.
     pub fn numeric(io: std.Io, value: []const u8) ValidationResult {
         _ = io;
-        for (value) |c| {
-            if (!std.ascii.isDigit(c)) return .{ .err = constants.ValidationMessages.must_be_numeric };
-        }
+        if (!conformsTo(z.string(.{ .charset = .numeric }), value))
+            return .{ .err = constants.ValidationMessages.must_be_numeric };
         return .{ .ok = {} };
     }
 
@@ -802,6 +664,16 @@ pub const Validators = struct {
         return if (validateFileName(value)) .{ .ok = {} } else .{ .err = constants.ValidationMessages.invalid_file_name };
     }
 
+    /// Creates a validator that checks file name length bounds.
+    pub fn fileNameLength(comptime min_len: usize, comptime max_len: usize) ValidatorFn {
+        return struct {
+            fn validate(io: std.Io, value: []const u8) ValidationResult {
+                _ = io;
+                return ensureLength(value, min_len, max_len, constants.ValidationMessages.file_name_length_out_of_range);
+            }
+        }.validate;
+    }
+
     /// Creates a validator for character length range.
     pub fn charRange(comptime min_len: usize, comptime max_len: usize) ValidatorFn {
         return struct {
@@ -925,83 +797,7 @@ pub const Validators = struct {
         return anyOf(validator_list);
     }
 
-    // New validators added in v0.0.6
-
-    /// Alias for `nonEmpty` — value must not be an empty string.
-    pub const notEmpty = nonEmpty;
-
-    /// Value must contain ONLY letters and digits ([a-zA-Z0-9]).
-    /// Messages come from constants.ErrorMessages.
-    pub fn alphanumericStrict(io: std.Io, value: []const u8) ValidationResult {
-        _ = io;
-        if (value.len == 0) return .{ .err = constants.ErrorMessages.validation_not_alphanumeric };
-        for (value) |c| {
-            if (!std.ascii.isAlphanumeric(c))
-                return .{ .err = constants.ErrorMessages.validation_not_alphanumeric };
-        }
-        return .{ .ok = {} };
-    }
-
-    /// Value must be a URL-safe slug: lowercase letters, digits, hyphens only.
-    pub fn slug(io: std.Io, value: []const u8) ValidationResult {
-        _ = io;
-        if (value.len == 0) return .{ .err = constants.ErrorMessages.validation_not_slug };
-        for (value) |c| {
-            const ok = std.ascii.isLower(c) or std.ascii.isDigit(c) or c == '-';
-            if (!ok) return .{ .err = constants.ErrorMessages.validation_not_slug };
-        }
-        return .{ .ok = {} };
-    }
-
-    /// Value must not contain any whitespace (space, tab, newline, etc.).
-    pub fn noWhitespace(io: std.Io, value: []const u8) ValidationResult {
-        _ = io;
-        for (value) |c| {
-            if (std.ascii.isWhitespace(c))
-                return .{ .err = constants.ErrorMessages.validation_has_whitespace };
-        }
-        return .{ .ok = {} };
-    }
-
-    /// Value must parse as a number > 0.
-    pub fn positive(io: std.Io, value: []const u8) ValidationResult {
-        _ = io;
-        const f = std.fmt.parseFloat(f64, value) catch
-            return .{ .err = constants.ErrorMessages.validation_not_positive };
-        if (f <= 0.0) return .{ .err = constants.ErrorMessages.validation_not_positive };
-        return .{ .ok = {} };
-    }
-
-    /// Value must parse as a number >= 0.
-    pub fn nonNegative(io: std.Io, value: []const u8) ValidationResult {
-        _ = io;
-        const f = std.fmt.parseFloat(f64, value) catch
-            return .{ .err = constants.ErrorMessages.validation_not_non_negative };
-        if (f < 0.0) return .{ .err = constants.ErrorMessages.validation_not_non_negative };
-        return .{ .ok = {} };
-    }
-
-    /// Value must have at least `n` characters.
-    pub fn minLength(comptime n: usize) ValidatorFn {
-        return struct {
-            fn validate(io: std.Io, value: []const u8) ValidationResult {
-                _ = io;
-                if (value.len < n) return .{ .err = constants.ErrorMessages.validation_min_length };
-                return .{ .ok = {} };
-            }
-        }.validate;
-    }
-
-    /// Value must have at most `n` characters.
-    pub fn maxLength(comptime n: usize) ValidatorFn {
-        return struct {
-            fn validate(io: std.Io, value: []const u8) ValidationResult {
-                _ = io;
-                if (value.len > n) return .{ .err = constants.ErrorMessages.validation_max_length };
-                return .{ .ok = {} };
-            }
-        }.validate;
-    }
+    // Additional validators
 
     /// Validates duration strings like `1h30m`, `45s`, `2d`, `3h`, `10m30s`.
     pub fn duration(io: std.Io, value: []const u8) ValidationResult {
@@ -1053,7 +849,9 @@ pub fn parseDuration(s: []const u8) !u64 {
             else => return error.InvalidValue,
         };
 
-        total += num * factor;
+        // Reject values that do not fit in u64 instead of overflowing.
+        const scaled = std.math.mul(u64, num, factor) catch return error.InvalidValue;
+        total = std.math.add(u64, total, scaled) catch return error.InvalidValue;
         found_any = true;
     }
 
@@ -1101,19 +899,24 @@ pub fn parseByteSize(s: []const u8) !u64 {
     else
         return error.InvalidValue;
 
-    return num * factor;
+    return std.math.mul(u64, num, factor) catch error.InvalidValue;
 }
 
-/// Check whether `s` is a valid duration string.
-pub fn validateDurationStr(s: []const u8) bool {
-    parseDuration(s) catch return false;
-    return true;
+test "parseDuration" {
+    try std.testing.expectEqual(@as(u64, 5400), try parseDuration("1h30m"));
+    try std.testing.expectEqual(@as(u64, 172800), try parseDuration("2d"));
+    try std.testing.expectError(error.InvalidValue, parseDuration(""));
+    try std.testing.expectError(error.InvalidValue, parseDuration("10"));
+    // Multiplication and accumulation must not overflow u64.
+    try std.testing.expectError(error.InvalidValue, parseDuration("18446744073709551615d"));
+    try std.testing.expectError(error.InvalidValue, parseDuration("18446744073709551615s1d"));
 }
 
-/// Check whether `s` is a valid byte-size string.
-pub fn validateByteSizeStr(s: []const u8) bool {
-    parseByteSize(s) catch return false;
-    return true;
+test "parseByteSize" {
+    try std.testing.expectEqual(@as(u64, 1073741824), try parseByteSize("1GB"));
+    try std.testing.expectEqual(@as(u64, 4096), try parseByteSize("4096"));
+    try std.testing.expectError(error.InvalidValue, parseByteSize(""));
+    try std.testing.expectError(error.InvalidValue, parseByteSize("18446744073709551615KB"));
 }
 
 test "parseValue string" {
@@ -1277,6 +1080,7 @@ test "email, URL, IP, UUID validators" {
     try std.testing.expect(!validateEmailAddress("user@example"));
 
     try std.testing.expect(validateHttpUrl("https://example.com/path"));
+    try std.testing.expect(validateHttpUrl("http://[::1]:8080/"));
     try std.testing.expect(!validateHttpUrl("ftp://example.com"));
 
     try std.testing.expect(validateIPv4Address("192.168.1.10"));

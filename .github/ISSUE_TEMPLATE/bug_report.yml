@@ -38,7 +38,7 @@ body:
     attributes:
       label: args.zig Version
       description: What version of args.zig are you using?
-      placeholder: v0.0.1
+      placeholder: v0.1.0
     validations:
       required: true
   - type: input
@@ -46,7 +46,7 @@ body:
     attributes:
       label: Zig Version
       description: What version of Zig are you using?
-      placeholder: 0.15.1
+      placeholder: 0.17.1
     validations:
       required: true
   - type: dropdown

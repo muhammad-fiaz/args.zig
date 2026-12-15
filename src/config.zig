@@ -3,9 +3,17 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
+const z = @import("zigantic");
 const types = @import("types.zig");
 const utils = @import("utils.zig");
+const color_mod = @import("color.zig");
 const constants = @import("constants.zig");
+
+/// Scalar limits enforced by the internal zigantic schema.
+const min_help_line_width = 20;
+const max_help_line_width = 1000;
+const max_help_indent = 999;
+const max_suggestion_distance = 16;
 
 /// Severity of a configuration warning.
 pub const ConfigWarningSeverity = enum {
@@ -19,325 +27,333 @@ pub const ConfigWarning = struct {
     field: []const u8,
     message: []const u8,
     severity: ConfigWarningSeverity = .warning,
-    auto_resolved: bool = false,
 };
 
 /// Global configuration for the argument parser.
-pub const Config = struct {
-    use_colors: bool = true,
-    colors: ?utils.ColorTheme = null,
-    help_line_width: usize = 80,
-    help_indent: usize = 24,
-    show_defaults: bool = true,
-    show_env_vars: bool = true,
-    program_name: ?[]const u8 = null,
-    exit_on_error: bool = true,
-    parsing_mode: types.ParsingMode = .strict,
-    allow_short_clusters: bool = true,
-    allow_inline_values: bool = true,
-    allow_brackets: bool = true,
-    allow_interspersed: bool = true,
-    allow_negated_flags: bool = true,
-    case_sensitive: bool = true,
-    env_prefix: ?[]const u8 = null,
-    silent_errors: bool = false,
-    suggest_closest: bool = true,
-    suggestion_max_distance: usize = 3,
-    suggest_builtin_commands: bool = true,
-    suggest_subcommands: bool = true,
-    error_prefix: []const u8 = constants.Defaults.error_prefix,
-    warning_prefix: []const u8 = constants.Defaults.warning_prefix,
-    unknown_option_hint: ?[]const u8 = null,
-    unknown_subcommand_hint: ?[]const u8 = null,
-    unknown_option_message: ?[]const u8 = null,
-    unknown_subcommand_message: ?[]const u8 = null,
+/// Global configuration for the argument parser. The model is synthesized from
+/// `ConfigSchema`, so fields, types and defaults are declared exactly once.
+pub const Config = ConfigSchema.Value;
 
-    // Global Application Metadata (used if not explicitly provided in init)
-    app_name: ?[]const u8 = null,
-    app_version: ?[]const u8 = null,
-    app_description: ?[]const u8 = null,
-    app_epilog: ?[]const u8 = null,
-    app_author: ?[]const u8 = null,
+/// Returns true when every scalar constraint (widths, distances, prefixes)
+/// holds. Cross-field combinations are reported by `validate` instead.
+pub fn hasValidScalars(cfg: Config) bool {
+    // Allocation-free early-exit check: issue paths are built in `scratch`.
+    var scratch: [4096]u8 = undefined;
+    const issue = z.checkFirst(ConfigScalarSchema, cfg, &scratch, .{}) catch |err| switch (err) {
+        // Unusually deep issue paths: fall back to owning validation.
+        error.OutOfMemory => {
+            var issues = z.validate(ConfigScalarSchema, std.heap.page_allocator, cfg, .{}) catch return false;
+            defer issues.deinit();
+            return issues.isEmpty();
+        },
+    };
+    return issue == null;
+}
 
-    // Preset constructors
+/// Validates the config and fills `buf` with detected issues, returning the
+/// number written. Message strings are static values from constants.ConfigWarnings.
+///
+/// Scalar constraints (widths, distances, prefixes) are validated by the
+/// internal zigantic schema; cross-field rules are checked natively.
+pub fn validate(cfg: Config, buf: []ConfigWarning) usize {
+    // 1. Scalar constraints from the internal zigantic schema.
+    var count = scalarWarnings(cfg, buf);
 
-    /// Default config — all features enabled, strict mode.
-    pub fn default() Config {
-        return .{};
+    // 2. permissive mode + exit_on_error
+    if (cfg.parsing_mode == .permissive and cfg.exit_on_error) {
+        if (count < buf.len) {
+            buf[count] = .{
+                .field = "exit_on_error",
+                .message = constants.ConfigWarnings.permissive_exit_on_error,
+                .severity = .warning,
+            };
+            count += 1;
+        }
     }
 
-    /// Minimal config — no colors, no exit on error, silent.
-    pub fn minimal() Config {
-        return .{
-            .use_colors = false,
-            .show_defaults = false,
-            .show_env_vars = false,
-            .exit_on_error = false,
-            .silent_errors = true,
-        };
+    // 3. ignoring unknown options + exit_on_error
+    if (cfg.parsing_mode == .ignore_unknown and cfg.exit_on_error) {
+        if (count < buf.len) {
+            buf[count] = .{
+                .field = "exit_on_error",
+                .message = constants.ConfigWarnings.ignore_unknown_exit_on_error,
+                .severity = .warning,
+            };
+            count += 1;
+        }
     }
 
-    /// Verbose config — colors + show defaults/env.
-    pub fn verbose() Config {
-        return .{
-            .show_defaults = true,
-            .show_env_vars = true,
-            .use_colors = true,
-        };
+    // 4. use_colors + silent_errors
+    if (cfg.use_colors and cfg.silent_errors) {
+        if (count < buf.len) {
+            buf[count] = .{
+                .field = "use_colors",
+                .message = constants.ConfigWarnings.colors_silent_errors,
+                .severity = .note,
+            };
+            count += 1;
+        }
     }
 
-    /// Colorful config — bright color theme.
-    pub fn colorful() Config {
-        return .{
-            .use_colors = true,
-            .colors = utils.ColorTheme.bright(),
-        };
+    // 5. suggest_closest + suggestion_max_distance = 0
+    if (cfg.suggest_closest and cfg.suggestion_max_distance == 0) {
+        if (count < buf.len) {
+            buf[count] = .{
+                .field = "suggestion_max_distance",
+                .message = constants.ConfigWarnings.suggest_zero_distance,
+                .severity = .warning,
+            };
+            count += 1;
+        }
     }
 
-    /// Testing config — silent, no exit. Ideal for unit tests.
-    pub fn testing() Config {
-        return .{
-            .exit_on_error = false,
-            .silent_errors = true,
-            .use_colors = false,
-            .parsing_mode = .strict,
-        };
+    // 6. allow_negated_flags = false + strict mode
+    if (!cfg.allow_negated_flags and cfg.parsing_mode == .strict) {
+        if (count < buf.len) {
+            buf[count] = .{
+                .field = "allow_negated_flags",
+                .message = constants.ConfigWarnings.negated_flags_strict,
+                .severity = .note,
+            };
+            count += 1;
+        }
     }
 
-    /// CI config — strict, no colors (pipe-safe).
-    pub fn ci() Config {
-        return .{
-            .exit_on_error = true,
-            .use_colors = false,
-            .parsing_mode = .strict,
-            .suggest_closest = true,
-            .silent_errors = false,
-        };
+    // 7. no suggestion candidates at all
+    if (cfg.suggest_closest and !cfg.suggest_builtin_commands and !cfg.suggest_subcommands) {
+        if (count < buf.len) {
+            buf[count] = .{
+                .field = "suggest_builtin_commands",
+                .message = constants.ConfigWarnings.no_suggestion_candidates,
+                .severity = .note,
+            };
+            count += 1;
+        }
     }
 
-    /// Production config — exit on error, colors, strict.
-    pub fn production() Config {
-        return .{
-            .exit_on_error = true,
-            .use_colors = true,
-            .parsing_mode = .strict,
-            .suggest_closest = true,
-        };
+    // 8. help_indent >= help_line_width
+    if (cfg.help_indent >= cfg.help_line_width) {
+        if (count < buf.len) {
+            buf[count] = .{
+                .field = "help_indent",
+                .message = constants.ConfigWarnings.indent_exceeds_width,
+                .severity = .warning,
+            };
+            count += 1;
+        }
     }
 
-    // Validation — detect inconsistent config combinations
+    return count;
+}
 
-    /// Validates the config and returns a list of detected issues.
-    /// The caller owns the returned slice; free each item's `message` if needed.
-    /// All message strings are from constants.ConfigWarnings.
-    pub fn validate(self: Config, buf: []ConfigWarning) usize {
-        var count: usize = 0;
+/// Auto-resolves conflicts in a config and returns the clean copy.
+/// Conflicts are fixed by choosing the safer/more consistent value.
+pub fn autoResolve(input: Config) Config {
+    var cfg = input;
 
-        // 1. permissive mode + exit_on_error
-        if (self.parsing_mode == .permissive and self.exit_on_error) {
-            if (count < buf.len) {
-                buf[count] = .{
-                    .field = "exit_on_error",
-                    .message = constants.ConfigWarnings.permissive_exit_on_error,
-                    .severity = .warning,
-                };
-                count += 1;
-            }
-        }
+    // Scalar constraints validated by the internal schema.
+    cfg.help_line_width = std.math.clamp(
+        cfg.help_line_width,
+        min_help_line_width,
+        max_help_line_width,
+    );
+    cfg.help_indent = @min(cfg.help_indent, max_help_indent);
+    cfg.suggestion_max_distance = @min(cfg.suggestion_max_distance, max_suggestion_distance);
+    if (cfg.error_prefix.len == 0) cfg.error_prefix = constants.Defaults.error_prefix;
+    if (cfg.warning_prefix.len == 0) cfg.warning_prefix = constants.Defaults.warning_prefix;
 
-        // 2. ignore_unknown + exit_on_error
-        if (self.parsing_mode == .ignore_unknown and self.exit_on_error) {
-            if (count < buf.len) {
-                buf[count] = .{
-                    .field = "exit_on_error",
-                    .message = constants.ConfigWarnings.ignore_unknown_exit_on_error,
-                    .severity = .warning,
-                };
-                count += 1;
-            }
-        }
-
-        // 3. use_colors + silent_errors
-        if (self.use_colors and self.silent_errors) {
-            if (count < buf.len) {
-                buf[count] = .{
-                    .field = "use_colors",
-                    .message = constants.ConfigWarnings.colors_silent_errors,
-                    .severity = .note,
-                };
-                count += 1;
-            }
-        }
-
-        // 4. suggest_closest + suggestion_max_distance = 0
-        if (self.suggest_closest and self.suggestion_max_distance == 0) {
-            if (count < buf.len) {
-                buf[count] = .{
-                    .field = "suggestion_max_distance",
-                    .message = constants.ConfigWarnings.suggest_zero_distance,
-                    .severity = .warning,
-                };
-                count += 1;
-            }
-        }
-
-        // 5. allow_negated_flags = false + strict mode
-        if (!self.allow_negated_flags and self.parsing_mode == .strict) {
-            if (count < buf.len) {
-                buf[count] = .{
-                    .field = "allow_negated_flags",
-                    .message = constants.ConfigWarnings.negated_flags_strict,
-                    .severity = .note,
-                };
-                count += 1;
-            }
-        }
-
-        // 6. no suggestion candidates at all
-        if (self.suggest_closest and !self.suggest_builtin_commands and !self.suggest_subcommands) {
-            if (count < buf.len) {
-                buf[count] = .{
-                    .field = "suggest_builtin_commands",
-                    .message = constants.ConfigWarnings.no_suggestion_candidates,
-                    .severity = .note,
-                };
-                count += 1;
-            }
-        }
-
-        // 8. help_indent >= help_line_width
-        if (self.help_indent >= self.help_line_width) {
-            if (count < buf.len) {
-                buf[count] = .{
-                    .field = "help_indent",
-                    .message = constants.ConfigWarnings.indent_exceeds_width,
-                    .severity = .warning,
-                };
-                count += 1;
-            }
-        }
-
-        return count;
+    // permissive + exit_on_error -> disable exit_on_error
+    if (cfg.parsing_mode == .permissive and cfg.exit_on_error) {
+        cfg.exit_on_error = false;
     }
 
-    /// Auto-resolves conflicts in a config and returns the clean copy.
-    /// Conflicts are fixed by choosing the safer/more consistent value.
-    pub fn autoResolve(self: Config) Config {
-        var cfg = self;
-
-        // Fix: permissive + exit_on_error → disable exit_on_error
-        if (cfg.parsing_mode == .permissive and cfg.exit_on_error) {
-            cfg.exit_on_error = false;
-        }
-
-        // Fix: ignore_unknown + exit_on_error → disable exit_on_error
-        if (cfg.parsing_mode == .ignore_unknown and cfg.exit_on_error) {
-            cfg.exit_on_error = false;
-        }
-
-        // Fix: suggest_closest + distance=0 → set distance to default
-        if (cfg.suggest_closest and cfg.suggestion_max_distance == 0) {
-            cfg.suggestion_max_distance = 3;
-        }
-
-        // Fix: use_colors + silent_errors → disable colors (useless with silent)
-        if (cfg.use_colors and cfg.silent_errors) {
-            cfg.use_colors = false;
-        }
-
-        // Fix: help_indent >= help_line_width → clamp indent
-        if (cfg.help_indent >= cfg.help_line_width) {
-            cfg.help_indent = cfg.help_line_width / 3;
-        }
-
-        return cfg;
+    // ignore_unknown + exit_on_error -> disable exit_on_error
+    if (cfg.parsing_mode == .ignore_unknown and cfg.exit_on_error) {
+        cfg.exit_on_error = false;
     }
 
-    /// Merges `other` into `self`.
-    /// Fields in `other` that differ from their zero-value override `self`.
-    /// This is a shallow merge — optional fields in `other` win if non-null.
-    pub fn merge(self: Config, other: Config) Config {
-        var result = self;
-        const defaults = Config{};
-
-        // Override fields that differ from their default in `other`
-        if (other.use_colors != defaults.use_colors) result.use_colors = other.use_colors;
-        if (other.colors != null) result.colors = other.colors;
-        if (other.help_line_width != defaults.help_line_width) result.help_line_width = other.help_line_width;
-        if (other.help_indent != defaults.help_indent) result.help_indent = other.help_indent;
-        if (other.show_defaults != defaults.show_defaults) result.show_defaults = other.show_defaults;
-        if (other.show_env_vars != defaults.show_env_vars) result.show_env_vars = other.show_env_vars;
-        if (other.program_name != null) result.program_name = other.program_name;
-        if (other.exit_on_error != defaults.exit_on_error) result.exit_on_error = other.exit_on_error;
-        if (other.parsing_mode != defaults.parsing_mode) result.parsing_mode = other.parsing_mode;
-        if (other.allow_short_clusters != defaults.allow_short_clusters) result.allow_short_clusters = other.allow_short_clusters;
-        if (other.allow_inline_values != defaults.allow_inline_values) result.allow_inline_values = other.allow_inline_values;
-        if (other.allow_interspersed != defaults.allow_interspersed) result.allow_interspersed = other.allow_interspersed;
-        if (other.allow_negated_flags != defaults.allow_negated_flags) result.allow_negated_flags = other.allow_negated_flags;
-        if (other.case_sensitive != defaults.case_sensitive) result.case_sensitive = other.case_sensitive;
-        if (other.env_prefix != null) result.env_prefix = other.env_prefix;
-        if (other.silent_errors != defaults.silent_errors) result.silent_errors = other.silent_errors;
-        if (other.suggest_closest != defaults.suggest_closest) result.suggest_closest = other.suggest_closest;
-        if (other.suggestion_max_distance != defaults.suggestion_max_distance) result.suggestion_max_distance = other.suggestion_max_distance;
-        if (other.suggest_builtin_commands != defaults.suggest_builtin_commands) result.suggest_builtin_commands = other.suggest_builtin_commands;
-        if (other.suggest_subcommands != defaults.suggest_subcommands) result.suggest_subcommands = other.suggest_subcommands;
-        if (other.unknown_option_hint != null) result.unknown_option_hint = other.unknown_option_hint;
-        if (other.unknown_subcommand_hint != null) result.unknown_subcommand_hint = other.unknown_subcommand_hint;
-        if (other.unknown_option_message != null) result.unknown_option_message = other.unknown_option_message;
-        if (other.unknown_subcommand_message != null) result.unknown_subcommand_message = other.unknown_subcommand_message;
-        if (other.app_name != null) result.app_name = other.app_name;
-        if (other.app_version != null) result.app_version = other.app_version;
-        if (other.app_description != null) result.app_description = other.app_description;
-        if (other.app_epilog != null) result.app_epilog = other.app_epilog;
-        if (other.app_author != null) result.app_author = other.app_author;
-
-        return result;
+    // suggest_closest + distance=0 -> set distance to default
+    if (cfg.suggest_closest and cfg.suggestion_max_distance == 0) {
+        cfg.suggestion_max_distance = 3;
     }
 
-    /// Returns an identical copy of this config (snapshot).
-    pub fn snapshot(self: Config) Config {
-        return self;
+    // use_colors + silent_errors -> disable colors (useless with silent)
+    if (cfg.use_colors and cfg.silent_errors) {
+        cfg.use_colors = false;
     }
+
+    // help_indent >= help_line_width -> clamp indent
+    if (cfg.help_indent >= cfg.help_line_width) {
+        cfg.help_indent = cfg.help_line_width / 3;
+    }
+
+    return cfg;
+}
+
+/// Internal schema for `utils.ColorTheme`, used by `Config.colors`.
+const ColorThemeSchema = z.enumType(utils.ColorTheme, .{});
+
+/// Zigantic object schema for `Config`. This is the single definition of the
+/// configuration model: field names, types and defaults all live here, and
+/// `Config` is its `Value`. Nullable fields default to null.
+const ConfigSchema = ConfigFull: {
+    // zigantic resolves object fields quadratically; cover the full struct.
+    @setEvalBranchQuota(20000);
+    break :ConfigFull z.objectOf(.{
+        .use_colors = z.withDefault(z.boolean(.{}), true),
+        .colors = z.withDefault(z.optional(ColorThemeSchema), null),
+        .help_line_width = z.withDefault(z.integer(usize, .{ .min = min_help_line_width, .max = max_help_line_width }), 80),
+        .help_indent = z.withDefault(z.integer(usize, .{ .min = 0, .max = max_help_indent }), 24),
+        .show_defaults = z.withDefault(z.boolean(.{}), true),
+        .show_env_vars = z.withDefault(z.boolean(.{}), true),
+        .program_name = z.withDefault(z.optional(z.string(.{})), null),
+        .exit_on_error = z.withDefault(z.boolean(.{}), true),
+        .parsing_mode = z.withDefault(z.enumType(types.ParsingMode, .{}), .strict),
+        .allow_short_clusters = z.withDefault(z.boolean(.{}), true),
+        .allow_inline_values = z.withDefault(z.boolean(.{}), true),
+        .allow_brackets = z.withDefault(z.boolean(.{}), true),
+        .allow_interspersed = z.withDefault(z.boolean(.{}), true),
+        .allow_negated_flags = z.withDefault(z.boolean(.{}), true),
+        .case_sensitive = z.withDefault(z.boolean(.{}), true),
+        .env_prefix = z.withDefault(z.optional(z.string(.{})), null),
+        .silent_errors = z.withDefault(z.boolean(.{}), false),
+        .suggest_closest = z.withDefault(z.boolean(.{}), true),
+        .suggestion_max_distance = z.withDefault(z.integer(usize, .{ .min = 0, .max = max_suggestion_distance }), 3),
+        .suggest_builtin_commands = z.withDefault(z.boolean(.{}), true),
+        .suggest_subcommands = z.withDefault(z.boolean(.{}), true),
+        .error_prefix = z.withDefault(z.string(.{ .min = 1 }), constants.Defaults.error_prefix),
+        .warning_prefix = z.withDefault(z.string(.{ .min = 1 }), constants.Defaults.warning_prefix),
+        .unknown_option_hint = z.withDefault(z.optional(z.string(.{})), null),
+        .unknown_subcommand_hint = z.withDefault(z.optional(z.string(.{})), null),
+        .unknown_option_message = z.withDefault(z.optional(z.string(.{})), null),
+        .unknown_subcommand_message = z.withDefault(z.optional(z.string(.{})), null),
+        .app_name = z.withDefault(z.optional(z.string(.{})), null),
+        .app_version = z.withDefault(z.optional(z.string(.{})), null),
+        .app_description = z.withDefault(z.optional(z.string(.{})), null),
+        .app_epilog = z.withDefault(z.optional(z.string(.{})), null),
+        .app_author = z.withDefault(z.optional(z.string(.{})), null),
+    }, .{ .partial = true });
 };
+
+/// Subset of `ConfigSchema` covering the fields that can actually be invalid.
+/// It reuses the exact same field schemas, so no constraint is restated, and it
+/// keeps `ArgumentParser.init` cheap: only these fields need checking at runtime.
+const ConfigScalarSchema = z.object(Config, .{
+    .help_line_width = ConfigSchema.fields.help_line_width,
+    .help_indent = ConfigSchema.fields.help_indent,
+    .suggestion_max_distance = ConfigSchema.fields.suggestion_max_distance,
+    .error_prefix = ConfigSchema.fields.error_prefix,
+    .warning_prefix = ConfigSchema.fields.warning_prefix,
+}, .{ .partial = true });
+
+/// Maps a zigantic issue path to a static field name. The returned slice is a
+/// string literal, so it stays valid after the issue list is released.
+fn staticFieldName(path: []const u8) []const u8 {
+    const name = if (std.mem.startsWith(u8, path, "$.")) path[2..] else path;
+    const known = [_][]const u8{
+        "help_line_width",
+        "help_indent",
+        "suggestion_max_distance",
+        "error_prefix",
+        "warning_prefix",
+    };
+    for (known) |candidate| {
+        if (std.mem.eql(u8, name, candidate)) return candidate;
+    }
+    return "config";
+}
+
+/// Maps a static field name to a static warning message.
+fn staticMessage(field: []const u8) []const u8 {
+    if (std.mem.eql(u8, field, "help_line_width")) return constants.ConfigWarnings.help_line_width_range;
+    if (std.mem.eql(u8, field, "help_indent")) return constants.ConfigWarnings.help_indent_range;
+    if (std.mem.eql(u8, field, "suggestion_max_distance")) return constants.ConfigWarnings.suggestion_distance_range;
+    if (std.mem.eql(u8, field, "error_prefix") or std.mem.eql(u8, field, "warning_prefix")) return constants.ConfigWarnings.empty_prefix;
+    return constants.ErrorMessages.schema_invalid_config;
+}
+
+/// Collects scalar configuration violations into `buf` without heap allocation
+/// and returns the number written. Reported strings are static.
+fn scalarWarnings(self: Config, buf: []ConfigWarning) usize {
+    if (buf.len == 0) return 0;
+
+    // Validate on a stack-backed allocator so the common path stays
+    // allocation-free; fall back only for unusually large schemas.
+    var scratch: [4096]u8 = undefined;
+    var fba = std.heap.FixedBufferAllocator.init(&scratch);
+    var issues = z.validate(ConfigSchema, fba.allocator(), self, .{}) catch |err| switch (err) {
+        error.OutOfMemory => return scalarWarningsHeap(self, buf),
+    };
+    defer issues.deinit();
+    return collectScalarWarnings(&issues, buf);
+}
+
+fn scalarWarningsHeap(self: Config, buf: []ConfigWarning) usize {
+    var issues = z.validate(ConfigSchema, std.heap.page_allocator, self, .{}) catch return 0;
+    defer issues.deinit();
+    return collectScalarWarnings(&issues, buf);
+}
+
+fn collectScalarWarnings(issues: *const z.IssueList, buf: []ConfigWarning) usize {
+    var count: usize = 0;
+    for (0..issues.count()) |index| {
+        const field = staticFieldName(issues.at(index).path);
+        var duplicate = false;
+        for (buf[0..count]) |existing| {
+            if (std.mem.eql(u8, existing.field, field)) {
+                duplicate = true;
+                break;
+            }
+        }
+        if (duplicate) continue;
+
+        buf[count] = .{
+            .field = field,
+            .message = staticMessage(field),
+            .severity = .warning,
+        };
+        count += 1;
+        if (count == buf.len) break;
+    }
+    return count;
+}
 
 const config_io: std.Io = if (builtin.is_test) std.testing.io else std.Io.failing;
 
 var global_config: Config = .{};
 var config_mutex = std.Io.Mutex.init;
-var config_initialized = false;
 
 /// Set the global config directly.
 pub fn initConfig(cfg: Config) void {
     config_mutex.lockUncancelable(config_io);
     defer config_mutex.unlock(config_io);
     global_config = cfg;
-    config_initialized = true;
 }
 
 /// Set the global config, automatically resolving any detected conflicts.
 /// Prints warnings to stderr before applying (unless silent_errors is set).
 pub fn initConfigAutoResolve(cfg: Config) void {
     var warn_buf: [16]ConfigWarning = undefined;
-    const n = cfg.validate(&warn_buf);
+    const n = validate(cfg, &warn_buf);
 
-    const resolved = cfg.autoResolve();
+    const resolved = autoResolve(cfg);
 
     // Print warnings before applying (respects silent_errors on the *original* cfg)
     if (!cfg.silent_errors) {
-        const theme = utils.resolveTheme(cfg.use_colors, cfg.colors);
+        const theme = color_mod.resolve(cfg.use_colors, cfg.colors);
         for (warn_buf[0..n]) |w| {
             const prefix = switch (w.severity) {
                 .note => constants.Defaults.note_prefix,
                 .warning => constants.Defaults.warning_prefix,
                 .@"error" => constants.Defaults.error_prefix,
             };
-            const color = switch (w.severity) {
+            const style = switch (w.severity) {
                 .note => theme.accent,
                 .warning => theme.warning,
                 .@"error" => theme.error_color,
             };
             if (cfg.use_colors) {
-                std.debug.print("{s}{s}{s}: {s}\n", .{ color, prefix, theme.reset, w.message });
+                std.debug.print("{s}{s}{s}: {s}\n", .{ style.slice(), prefix, theme.reset, w.message });
             } else {
                 std.debug.print("{s}: {s}\n", .{ prefix, w.message });
             }
@@ -347,7 +363,6 @@ pub fn initConfigAutoResolve(cfg: Config) void {
     config_mutex.lockUncancelable(config_io);
     defer config_mutex.unlock(config_io);
     global_config = resolved;
-    config_initialized = true;
 }
 
 /// Get the current global config.
@@ -362,7 +377,6 @@ pub fn resetConfig() void {
     config_mutex.lockUncancelable(config_io);
     defer config_mutex.unlock(config_io);
     global_config = .{};
-    config_initialized = false;
 }
 
 /// Set a single config field by name.
@@ -372,78 +386,39 @@ pub fn setConfigValue(comptime field: []const u8, value: anytype) void {
     @field(global_config, field) = value;
 }
 
-/// Check whether the global config has been explicitly initialized.
-pub fn isInitialized() bool {
-    config_mutex.lockUncancelable(config_io);
-    defer config_mutex.unlock(config_io);
-    return config_initialized;
-}
-
 /// Validate the current global config and return the number of warnings found.
 /// Fills `buf` with up to `buf.len` warnings.
 pub fn validateConfig(buf: []ConfigWarning) usize {
     const cfg = getConfig();
-    return cfg.validate(buf);
+    return validate(cfg, buf);
 }
 
 // Tests
 
-test "Config.default" {
-    const cfg = Config.default();
+test "Config defaults" {
+    const cfg: Config = .{};
     try std.testing.expect(cfg.use_colors);
     try std.testing.expect(cfg.exit_on_error);
-}
-
-test "Config.minimal" {
-    const cfg = Config.minimal();
-    try std.testing.expect(!cfg.use_colors);
-    try std.testing.expect(!cfg.exit_on_error);
-    try std.testing.expect(cfg.silent_errors);
-}
-
-test "Config.colorful" {
-    const cfg = Config.colorful();
-    try std.testing.expect(cfg.use_colors);
-    try std.testing.expect(cfg.colors != null);
-}
-
-test "Config.testing preset" {
-    const cfg = Config.testing();
-    try std.testing.expect(!cfg.exit_on_error);
-    try std.testing.expect(cfg.silent_errors);
-    try std.testing.expect(!cfg.use_colors);
-}
-
-test "Config.ci preset" {
-    const cfg = Config.ci();
-    try std.testing.expect(cfg.exit_on_error);
-    try std.testing.expect(!cfg.use_colors);
-}
-
-test "Config.production preset" {
-    const cfg = Config.production();
-    try std.testing.expect(cfg.exit_on_error);
-    try std.testing.expect(cfg.use_colors);
 }
 
 test "Config.validate detects permissive+exit_on_error" {
-    const cfg = Config{
+    const cfg: Config = .{
         .parsing_mode = .permissive,
         .exit_on_error = true,
     };
     var buf: [16]ConfigWarning = undefined;
-    const n = cfg.validate(&buf);
+    const n = validate(cfg, &buf);
     try std.testing.expect(n >= 1);
     try std.testing.expectEqualStrings("exit_on_error", buf[0].field);
 }
 
 test "Config.validate detects suggestion_max_distance=0" {
-    const cfg = Config{
+    const cfg: Config = .{
         .suggest_closest = true,
         .suggestion_max_distance = 0,
     };
     var buf: [16]ConfigWarning = undefined;
-    const n = cfg.validate(&buf);
+    const n = validate(cfg, &buf);
     try std.testing.expect(n >= 1);
     var found = false;
     for (buf[0..n]) |w| {
@@ -453,55 +428,88 @@ test "Config.validate detects suggestion_max_distance=0" {
 }
 
 test "Config.validate detects colors+silent" {
-    const cfg = Config{
+    const cfg: Config = .{
         .use_colors = true,
         .silent_errors = true,
     };
     var buf: [16]ConfigWarning = undefined;
-    const n = cfg.validate(&buf);
+    const n = validate(cfg, &buf);
     try std.testing.expect(n >= 1);
 }
 
 test "Config.validate detects indent >= width" {
-    const cfg = Config{
+    const cfg: Config = .{
         .help_indent = 80,
         .help_line_width = 80,
     };
     var buf: [16]ConfigWarning = undefined;
-    const n = cfg.validate(&buf);
+    const n = validate(cfg, &buf);
     try std.testing.expect(n >= 1);
 }
 
+test "Config.hasValidScalars accepts the default configuration" {
+    try std.testing.expect(hasValidScalars(.{}));
+}
+
+test "Config.validate reports help_line_width below the minimum" {
+    const cfg: Config = .{ .help_line_width = 5, .help_indent = 0 };
+    var buf: [16]ConfigWarning = undefined;
+    const n = validate(cfg, &buf);
+    try std.testing.expectEqual(@as(usize, 1), n);
+    try std.testing.expectEqualStrings("help_line_width", buf[0].field);
+    try std.testing.expect(!hasValidScalars(cfg));
+}
+
+test "Config.validate reports empty prefixes" {
+    const cfg: Config = .{ .error_prefix = "" };
+    var buf: [16]ConfigWarning = undefined;
+    const n = validate(cfg, &buf);
+    try std.testing.expect(n >= 1);
+    try std.testing.expectEqualStrings("error_prefix", buf[0].field);
+}
+
+test "Config.validate reports multiple scalar violations" {
+    const cfg: Config = .{
+        .help_line_width = 2,
+        .help_indent = 0,
+        .suggestion_max_distance = 99,
+    };
+    var buf: [16]ConfigWarning = undefined;
+    const n = validate(cfg, &buf);
+    try std.testing.expectEqual(@as(usize, 2), n);
+}
+
+test "Config.autoResolve clamps scalar values" {
+    const cfg: Config = .{
+        .help_line_width = 5,
+        .help_indent = 5000,
+        .suggestion_max_distance = 99,
+        .error_prefix = "",
+    };
+    const resolved = autoResolve(cfg);
+    try std.testing.expectEqual(@as(usize, min_help_line_width), resolved.help_line_width);
+    try std.testing.expectEqual(@as(usize, min_help_line_width / 3), resolved.help_indent);
+    try std.testing.expectEqual(@as(usize, max_suggestion_distance), resolved.suggestion_max_distance);
+    try std.testing.expectEqualStrings(constants.Defaults.error_prefix, resolved.error_prefix);
+    try std.testing.expect(hasValidScalars(resolved));
+}
+
 test "Config.autoResolve fixes permissive+exit_on_error" {
-    const cfg = Config{
+    const cfg: Config = .{
         .parsing_mode = .permissive,
         .exit_on_error = true,
     };
-    const resolved = cfg.autoResolve();
+    const resolved = autoResolve(cfg);
     try std.testing.expect(!resolved.exit_on_error);
 }
 
 test "Config.autoResolve fixes distance=0" {
-    const cfg = Config{
+    const cfg: Config = .{
         .suggest_closest = true,
         .suggestion_max_distance = 0,
     };
-    const resolved = cfg.autoResolve();
+    const resolved = autoResolve(cfg);
     try std.testing.expect(resolved.suggestion_max_distance > 0);
-}
-
-test "Config.merge overrides fields" {
-    const base = Config{ .use_colors = true, .exit_on_error = true };
-    const patch = Config{ .use_colors = false };
-    const merged = base.merge(patch);
-    try std.testing.expect(!merged.use_colors);
-    try std.testing.expect(merged.exit_on_error); // unchanged
-}
-
-test "Config.snapshot returns copy" {
-    const cfg = Config{ .help_indent = 30 };
-    const snap = cfg.snapshot();
-    try std.testing.expectEqual(@as(usize, 30), snap.help_indent);
 }
 
 test "initConfig and getConfig" {

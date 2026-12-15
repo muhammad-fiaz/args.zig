@@ -72,8 +72,8 @@ features:
 
 ## Requirements
 
-- **Zig 0.16.0** or later (compatible with Zig 0.17+)
-- No external dependencies
+- **Zig 0.17.0** or later
+- No consumer-facing dependencies (validation internals are bundled)
 
 ## Related Zig Projects
 
@@ -130,9 +130,9 @@ pub fn main(init: std.process.Init) !void {
 
 ### Release Installation (Recommended)
 
-Install the latest stable release (v0.0.9):
+Install the latest stable release (v0.1.0):
 
-zig fetch --save https://github.com/muhammad-fiaz/args.zig/archive/refs/tags/0.0.9.tar.gz
+zig fetch --save https://github.com/muhammad-fiaz/args.zig/archive/refs/tags/0.1.0.tar.gz
 
-- **Package Version:** 0.0.9
-- **Minimum Zig Version:** 0.16.0 (also compatible with Zig 0.17+)
+- **Package Version:** 0.1.0
+- **Minimum Zig Version:** 0.17.0

@@ -32,11 +32,12 @@ var bench_io: std.Io = undefined;
 const use_colors = !builtin.is_test;
 
 fn printResults(results: []const BenchmarkResult) void {
-    const theme = args.utils.resolveTheme(use_colors, args.Config.colorful().colors);
-    const reset = theme.reset;
-    const header = theme.header;
-    const section = theme.section;
-    const accent = theme.accent;
+    // Benchmarks only need a few plain ANSI sequences for their own output;
+    // the library's color engine is internal.
+    const reset = if (use_colors) "\x1b[0m" else "";
+    const header = if (use_colors) "\x1b[93m" else "";
+    const section = if (use_colors) "\x1b[93m" else "";
+    const accent = if (use_colors) "\x1b[96m" else "";
 
     const sep = "----------------------------------------------------------------------------------------------------";
 
@@ -91,13 +92,19 @@ fn runBenchmark(
 ) !BenchmarkResult {
     // Warmup
     for (0..WARMUP) |_| {
-        try benchFn(allocator);
+        benchFn(allocator) catch |err| {
+            std.debug.print("benchmark '{s}' failed: {any}\n", .{ name, err });
+            return err;
+        };
     }
 
     // Benchmark
     const bench_start = std.Io.Timestamp.now(io, .boot);
     for (0..ITERATIONS) |_| {
-        try benchFn(allocator);
+        benchFn(allocator) catch |err| {
+            std.debug.print("benchmark '{s}' failed: {any}\n", .{ name, err });
+            return err;
+        };
     }
     const bench_end = std.Io.Timestamp.now(io, .boot);
     const total_time_ns = @as(u64, @intCast(bench_end.nanoseconds - bench_start.nanoseconds));
@@ -118,7 +125,7 @@ fn runBenchmark(
 fn initBenchParser(allocator: std.mem.Allocator, name: []const u8) !args.ArgumentParser {
     return args.ArgumentParser.init(allocator, .{
         .name = name,
-        .config = args.Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
 }
 
@@ -220,7 +227,7 @@ fn benchmarkHelpGeneration(allocator: std.mem.Allocator) !void {
         .name = "myapp",
         .version = "1.0.0",
         .description = "A sample application with comprehensive help",
-        .config = args.Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     try parser.addFlag("verbose", .{ .short = 'v', .help = "Enable verbose output" });
     try parser.addFlag("quiet", .{ .short = 'q', .help = "Suppress output" });
@@ -236,7 +243,7 @@ fn benchmarkCompletionGeneration(allocator: std.mem.Allocator) !void {
     var parser = try args.ArgumentParser.init(allocator, .{
         .name = "myapp",
         .version = "1.0.0",
-        .config = args.Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     try parser.addFlag("verbose", .{ .short = 'v', .help = "Enable verbose output" });
     try parser.addOption("output", .{ .short = 'o', .help = "Output file" });
@@ -249,7 +256,7 @@ fn benchmarkCompletionGenerationZsh(allocator: std.mem.Allocator) !void {
     var parser = try args.ArgumentParser.init(allocator, .{
         .name = "myapp",
         .version = "1.0.0",
-        .config = args.Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     try parser.addFlag("verbose", .{ .short = 'v', .help = "Enable verbose output" });
     try parser.addOption("output", .{ .short = 'o', .help = "Output file" });
@@ -388,7 +395,7 @@ fn benchmarkStructParsing(allocator: std.mem.Allocator) !void {
 
     var parsed = try args.parseInto(allocator, Config, .{
         .name = "bench",
-        .config = args.Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     }, &test_args, null);
     parsed.deinit();
 }
@@ -632,7 +639,7 @@ fn benchmarkFormatValidation(allocator: std.mem.Allocator) !void {
 }
 
 fn benchmarkExtensionValidation(allocator: std.mem.Allocator) !void {
-    const test_args = [_][]const u8{ "--input", "config.yaml" };
+    const test_args = [_][]const u8{ "--input", ".yaml" };
     var parser = try initBenchParser(allocator, "bench");
     defer parser.deinit();
 
@@ -650,7 +657,7 @@ pub fn main(init: std.process.Init) !void {
     defer results.deinit(allocator);
 
     // Disable colors for benchmarks
-    args.initConfig(args.Config.minimal());
+    args.initConfig(.{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true });
 
     // Basic Parsing
     try results.append(allocator, try runBenchmark("Simple Flags (3 flags)", allocator, bench_io, benchmarkSimpleFlags, "Basic Parsing"));

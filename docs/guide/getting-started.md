@@ -1,4 +1,4 @@
-﻿---
+---
 title: Getting Started
 description: Learn how to install and set up args.zig in your Zig project. Quick start guide for command-line argument parsing.
 head:
@@ -14,7 +14,7 @@ This guide will help you get started with args.zig in your Zig project.
 ## Requirements
 
 > [!NOTE]
-> args.zig supports both **Zig 0.16** and **Zig 0.17**. The library automatically detects your Zig version at compile-time.
+> args.zig requires **Zig 0.17.0** or later.
 
 - A Zig project with `build.zig` and `build.zig.zon`
 
@@ -22,24 +22,10 @@ This guide will help you get started with args.zig in your Zig project.
 
 ### Release Installation (Recommended)
 
-Install the stable release matching your Zig version:
-
-**Zig 0.16+ / 0.17+ (v0.0.9) — Latest:**
+**v0.1.0 — Latest:**
 
 ```bash
-zig fetch --save https://github.com/muhammad-fiaz/args.zig/archive/refs/tags/0.0.9.tar.gz
-```
-
-**Zig 0.16 (v0.0.8) — Previous Stable:**
-
-```bash
-zig fetch --save https://github.com/muhammad-fiaz/args.zig/archive/refs/tags/0.0.8.tar.gz
-```
-
-**Zig 0.15 (v0.0.4):**
-
-```bash
-zig fetch --save https://github.com/muhammad-fiaz/args.zig/archive/refs/tags/0.0.4.tar.gz
+zig fetch --save https://github.com/muhammad-fiaz/args.zig/archive/refs/tags/0.1.0.tar.gz
 ```
 
 ### Nightly Installation
@@ -57,7 +43,7 @@ After running `zig fetch --save`, your `build.zig.zon` will have a dependency en
 ```zon
 .dependencies = .{
     .args = .{
-        .url = "https://github.com/muhammad-fiaz/args.zig/archive/refs/tags/0.0.9.tar.gz",
+        .url = "https://github.com/muhammad-fiaz/args.zig/archive/refs/tags/0.1.0.tar.gz",
         .hash = "...",
     },
 },
@@ -95,14 +81,8 @@ pub fn build(b: *std.Build) void {
     b.installArtifact(exe);
 
     const run_exe = b.addRunArtifact(exe);
-    run_exe.step.dependOn(&b.installArtifact(exe).step);
-    // Zig 0.17+ replaced b.args with addPassthruArgs().
-    // Zig 0.16 still uses the b.args field.
-    if (comptime builtin.zig_version.minor >= 17) {
-        run_exe.addPassthruArgs();
-    } else {
-        if (b.args) |args| run_exe.addArgs(args);
-    }
+    run_exe.step.dependOn(b.getInstallStep());
+    run_exe.addPassthruArgs();
 
     const run_step = b.step("run", "Run the app");
     run_step.dependOn(&run_exe.step);
@@ -150,33 +130,20 @@ zig build run -- --help
 zig build run -- -v
 ```
 
-### Configuration Presets
+### Configuration
 
-Choose a preset that matches your environment:
+Every `Config` field defaults to the schema value; override individual fields as needed:
 
 ```zig
-// Development - balanced defaults with colors (default)
 var parser = try args.ArgumentParser.init(allocator, .{
     .name = "myapp",
-    .config = args.Config.default(),
+    // Defaults: colors on, strict parsing, exit on error.
 });
 
-// CI - no colors, explicit exit on error
-var parser2 = try args.ArgumentParser.init(allocator, .{
+// Pipe-safe / silent variant:
+var quiet_parser = try args.ArgumentParser.init(allocator, .{
     .name = "myapp",
-    .config = args.Config.ci(),
-});
-
-// Production - minimal overhead, no colors
-var parser3 = try args.ArgumentParser.init(allocator, .{
-    .name = "myapp",
-    .config = args.Config.production(),
-});
-
-// Testing - silent errors, permissive parsing
-var parser4 = try args.ArgumentParser.init(allocator, .{
-    .name = "myapp",
-    .config = args.Config.testing(),
+    .config = .{ .use_colors = false, .silent_errors = true },
 });
 ```
 
@@ -229,13 +196,13 @@ pub fn main(init: std.process.Init) !void {
 
 > [!NOTE]
 >
-> In Zig 0.16, the `main` function signature changed to `pub fn main(init: std.process.Init) !void`.
+> In Zig 0.17, the `main` function signature is `pub fn main(init: std.process.Init) !void`.
 >
 > `std.process.Init` provides access to:
-> - **`init.arena.allocator()`** â€” A scoped arena allocator tied to the process lifetime. Use this as your primary allocator; it is freed automatically on exit.
-> - **`init.minimal.args`** â€” The process command-line arguments, exposed through Zig's minimal startup state.
-> - **`init.io`** â€” A `std.Io` instance for the process, suitable for stdin, stdout, stderr, and other I/O work.
-> - **`init.environ_map`** â€” The process environment map, which lets args.zig resolve environment-backed options automatically.
+> - **`init.arena.allocator()`** — A scoped arena allocator tied to the process lifetime. Use this as your primary allocator; it is freed automatically on exit.
+> - **`init.minimal.args`** — The process command-line arguments, exposed through Zig's minimal startup state.
+> - **`init.io`** — A `std.Io` instance for the process, suitable for stdin, stdout, stderr, and other I/O work.
+> - **`init.environ_map`** — The process environment map, which lets args.zig resolve environment-backed options automatically.
 >
 > Always pass `init` to `parser.parseProcess(init)` when you want the parser to use the process args, I/O context, and environment map directly. Use `parser.parse(&[_][]const u8{...})` when you need a custom argument list in tests, tools, or examples.
 
@@ -293,7 +260,7 @@ pub fn main(init: std.process.Init) !void {
 - **Startup arguments** - `init.minimal.args` gives `args.zig` the exact command-line input from Zig's runtime
 - **Process I/O** - `init.io` keeps parsing, help text, and related output aligned with the active process streams
 - **Environment variables** - `init.environ_map` enables automatic env-var fallback when you configure `env_prefix` or `env_var`
-- **One-liner parsing** - `parser.parseProcess(init)` is the simplest and most future-proof path for Zig 0.16+
+- **One-liner parsing** - `parser.parseProcess(init)` is the simplest and most future-proof path for Zig 0.17+
 
 ## Running Your App
 
@@ -312,7 +279,7 @@ zig build run -- -n Bob -e
 
 # View help
 zig build run -- --help
-# The help output is formatted for better understanding ðŸŽ¨
+# The help output is formatted for better understanding
 ```
 
 ## Validation Commands
@@ -323,8 +290,8 @@ Use these commands while developing with args.zig:
 # Run test suite for your current host target
 zig build test
 
-# Run all maintained examples
-zig build run-all-examples
+# Run all maintained examples (examples are opt-in)
+zig build -Dbuild-examples=true run-all-examples
 
 # Cross-target compile checks
 zig build -Dtarget=x86_64-windows-gnu
