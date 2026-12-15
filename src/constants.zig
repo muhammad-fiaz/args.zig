@@ -34,8 +34,6 @@ pub const Defaults = struct {
     pub const duration_help = "Duration (e.g. 1h30m, 45s, 2d)";
     pub const size_name = "size";
     pub const size_help = "Byte size (e.g. 1GB, 512MB, 4096)";
-    pub const range_name = "value";
-    pub const range_help = "Integer in range";
 };
 
 pub const Metavars = struct {
@@ -82,12 +80,7 @@ pub const HelpText = struct {
     pub const author = "Author";
     pub const choices = "choices";
     pub const default_label = "default";
-    pub const env = "env";
-    pub const negate = "negate";
     pub const deprecated = "DEPRECATED";
-    pub const conflicts_with_label = "conflicts";
-    pub const requires_label = "requires";
-    pub const range_label = "range";
 };
 
 pub const ErrorMessages = struct {
@@ -143,13 +136,8 @@ pub const ErrorMessages = struct {
     pub const validation_invalid_path = "invalid path";
     pub const validation_invalid_duration = "invalid duration format (use e.g. 1h30m, 45s, 2d)";
     pub const validation_invalid_size = "invalid size format (use e.g. 1GB, 512MB, 4096)";
-    pub const validation_not_alphanumeric = "value must contain only letters and digits";
     pub const validation_not_slug = "value must be lowercase alphanumeric with hyphens only";
-    pub const validation_has_whitespace = "value must not contain whitespace";
     pub const validation_not_positive = "value must be a positive number (> 0)";
-    pub const validation_not_non_negative = "value must be a non-negative number (>= 0)";
-    pub const validation_min_length = "value is too short (minimum length not met)";
-    pub const validation_max_length = "value is too long (maximum length exceeded)";
 };
 
 pub const ParserMessages = struct {
@@ -162,16 +150,13 @@ pub const ParserMessages = struct {
     pub const did_you_mean = "\n\tDid you mean '{s}{s}'?\n";
     pub const hint = "\n\tHint: {s}\n";
     pub const deprecated_option = "Option '--{s}' is deprecated: {s}\n";
-    pub const deprecated_option_no_msg = "Option '--{s}' is deprecated and may be removed in a future version\n";
 };
 
 /// Messages emitted when two arguments conflict at parse time.
 pub const ConflictMessages = struct {
     pub const conflict_error = "Option '--{s}' cannot be used together with '--{s}'\n";
     pub const mutual_exclusion_error = "Only one of the following options may be used: {s}\n";
-    pub const mutual_exclusion_used = "  --{s}\n";
     pub const conflict_hint = "\n\tRemove one of the conflicting options and try again.\n";
-    pub const conflict_summary = "Conflicting arguments detected\n";
 };
 
 /// Messages emitted when a required dependency argument is missing.
@@ -204,9 +189,16 @@ pub const ConfigWarnings = struct {
         "Config: 'suggest_builtin_commands = false' and 'suggest_subcommands = false' — " ++
         "suggestion engine has no candidates to offer; consider re-enabling at least one.";
     pub const indent_exceeds_width =
-        "Config: 'help_indent' ({d}) is >= 'help_line_width' ({d}) — " ++
+        "Config: 'help_indent' is greater than or equal to 'help_line_width' — " ++
         "descriptions will have no room; increase help_line_width or reduce help_indent.";
-    pub const auto_resolved_prefix = "[auto-resolved] ";
+    pub const help_line_width_range =
+        "Config: 'help_line_width' must be between 20 and 1000 characters.";
+    pub const help_indent_range =
+        "Config: 'help_indent' must be at most 999 characters.";
+    pub const suggestion_distance_range =
+        "Config: 'suggestion_max_distance' must be at most 16.";
+    pub const empty_prefix =
+        "Config: 'error_prefix' and 'warning_prefix' must not be empty.";
 };
 
 /// Messages for per-argument deprecation warnings.
@@ -222,13 +214,9 @@ pub const FeatureMessages = struct {
     pub const duration_help_suffix = " (format: 1h30m, 45s, 2d12h, etc.)";
     pub const size_help_suffix = " (format: 1GB, 512MB, 1024KB, 4096, etc.)";
     pub const range_help_suffix = " (range: {d}..{d})";
-    pub const range_help_suffix_min_only = " (min: {d})";
-    pub const range_help_suffix_max_only = " (max: {d})";
     pub const invalid_duration_fmt = "invalid duration '{s}': expected format like '1h30m', '45s', '2d'\n";
     pub const invalid_size_fmt = "invalid size '{s}': expected format like '1GB', '512MB', '4096'\n";
     pub const out_of_range_fmt = "value {d} is out of range [{d}, {d}] for '--{s}'\n";
-    pub const out_of_range_min_fmt = "value {d} is below minimum {d} for '--{s}'\n";
-    pub const out_of_range_max_fmt = "value {d} exceeds maximum {d} for '--{s}'\n";
 };
 
 pub const PromptText = struct {
@@ -320,8 +308,6 @@ pub const HelpFormat = struct {
     pub const options_tag = " [OPTIONS]";
     pub const command_tag = " <COMMAND>";
     pub const required_annotation = " [required]";
-    pub const builtin_help_line = "    -h, --help";
-    pub const builtin_version_line = "    -V, --version";
     pub const choices_format = " [choices: ";
     pub const choices_close = "]";
     pub const default_label = " [default: ";

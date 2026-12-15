@@ -13,30 +13,16 @@ head:
 
 ## Prerequisites
 
-- **Zig 0.16.0** or later (also compatible with Zig 0.17+).
+- **Zig 0.17.0** or later.
 
 ## Adding to your Project
 
 ### Release Installation (Recommended)
 
-Install the stable release matching your Zig version:
-
-**Zig 0.16+ / 0.17+ (v0.0.9) — Latest:**
+**v0.1.0 — Latest:**
 
 ```bash
-zig fetch --save https://github.com/muhammad-fiaz/args.zig/archive/refs/tags/0.0.9.tar.gz
-```
-
-**Zig 0.16 (v0.0.8) — Previous Stable:**
-
-```bash
-zig fetch --save https://github.com/muhammad-fiaz/args.zig/archive/refs/tags/0.0.8.tar.gz
-```
-
-**Zig 0.15 (v0.0.4):**
-
-```bash
-zig fetch --save https://github.com/muhammad-fiaz/args.zig/archive/refs/tags/0.0.4.tar.gz
+zig fetch --save https://github.com/muhammad-fiaz/args.zig/archive/refs/tags/0.1.0.tar.gz
 ```
 
 ### Nightly Installation

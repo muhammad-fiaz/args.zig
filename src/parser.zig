@@ -10,6 +10,7 @@ const validation = @import("validation.zig");
 const errors = @import("errors.zig");
 const help = @import("help.zig");
 const config_mod = @import("config.zig");
+const color = @import("color.zig");
 const utils = @import("utils.zig");
 const constants = @import("constants.zig");
 
@@ -59,6 +60,19 @@ pub const Parser = struct {
             .long_map = std.StringHashMap(*const ArgSpec).init(allocator),
             .long_key_storage = .empty,
         };
+        errdefer self.deinit();
+
+        // Reserve the exact number of lookup keys once, avoiding rehashes while
+        // the maps are filled below.
+        var short_count: usize = 0;
+        var long_count: usize = 0;
+        for (spec.args) |arg| {
+            if (arg.short != null) short_count += 1;
+            if (arg.long != null) long_count += 1;
+            long_count += arg.aliases.len;
+        }
+        try self.short_map.ensureTotalCapacity(@intCast(short_count));
+        try self.long_map.ensureTotalCapacity(@intCast(long_count));
 
         for (self.spec.args) |*arg| {
             if (arg.short) |s| {
@@ -100,9 +114,11 @@ pub const Parser = struct {
     pub fn parse(self: *Parser, args: []const []const u8) !ParseResult {
         var result = ParseResult.init(self.allocator);
         errdefer result.deinit();
+        try result.values.ensureTotalCapacity(@intCast(self.spec.args.len));
 
         var explicit_seen = std.StringHashMap(void).init(self.allocator);
         defer explicit_seen.deinit();
+        try explicit_seen.ensureTotalCapacity(@intCast(self.spec.args.len));
 
         // Validate defaults early (fail fast on invalid defaults), but don't add
         // to result yet — env vars and CLI args take priority over defaults.
@@ -148,7 +164,7 @@ pub const Parser = struct {
                 .value => {
                     if (positional_index == 0 and self.spec.subcommands.len > 0) {
                         for (self.spec.subcommands) |sub| {
-                            if (utils.eql(tok.raw, sub.name)) {
+                            if (sub.matches(tok.raw)) {
                                 result.subcommand = sub.name;
                                 var sub_parser = try Parser.init(self.allocator, .{
                                     .name = sub.name,
@@ -156,20 +172,18 @@ pub const Parser = struct {
                                     .subcommands = sub.subcommands,
                                 }, self.io, self.env_map);
                                 defer sub_parser.deinit();
-                                const sub_result = try sub_parser.parse(tokenizer.remaining());
-                                result.subcommand_args = try self.allocator.create(ParseResult);
-                                result.subcommand_args.?.* = sub_result;
+                                var sub_result = try sub_parser.parse(tokenizer.remaining());
+                                errdefer sub_result.deinit();
+                                const sub_args = try self.allocator.create(ParseResult);
+                                sub_args.* = sub_result;
+                                result.subcommand_args = sub_args;
                                 return result;
                             }
                         }
 
                         if (!self.hasPositionalAt(0)) {
                             switch (self.cfg.parsing_mode) {
-                                .strict => {
-                                    self.printUnknownSubcommandAndMaybeExit(tok.raw);
-                                    return errors.ParseError.UnknownSubcommand;
-                                },
-                                .interspersed => {
+                                .strict, .interspersed => {
                                     self.printUnknownSubcommandAndMaybeExit(tok.raw);
                                     return errors.ParseError.UnknownSubcommand;
                                 },
@@ -268,9 +282,8 @@ pub const Parser = struct {
     }
 
     fn copyLower(self: *Parser, text: []const u8) ![]const u8 {
-        const lowered = try self.allocator.dupe(u8, text);
+        const lowered = try std.ascii.allocLowerString(self.allocator, text);
         errdefer self.allocator.free(lowered);
-        _ = std.ascii.lowerString(lowered, lowered);
         try self.long_key_storage.append(self.allocator, lowered);
         return lowered;
     }
@@ -359,15 +372,15 @@ pub const Parser = struct {
 
     fn emitError(self: *Parser, comptime fmt: []const u8, args_tuple: anytype) void {
         if (self.cfg.silent_errors) return;
-        const theme = utils.resolveTheme(self.cfg.use_colors, self.cfg.colors);
-        std.debug.print("{s}{s}{s}: ", .{ theme.error_color, self.cfg.error_prefix, theme.reset });
+        const theme = color.resolve(self.cfg.use_colors, self.cfg.colors);
+        std.debug.print("{s}{s}{s}: ", .{ theme.error_color.slice(), self.cfg.error_prefix, theme.reset });
         std.debug.print(fmt, args_tuple);
     }
 
     fn emitWarning(self: *Parser, comptime fmt: []const u8, args_tuple: anytype) void {
         if (self.cfg.silent_errors) return;
-        const theme = utils.resolveTheme(self.cfg.use_colors, self.cfg.colors);
-        std.debug.print("{s}{s}{s}: ", .{ theme.warning, self.cfg.warning_prefix, theme.reset });
+        const theme = color.resolve(self.cfg.use_colors, self.cfg.colors);
+        std.debug.print("{s}{s}{s}: ", .{ theme.warning.slice(), self.cfg.warning_prefix, theme.reset });
         std.debug.print(fmt, args_tuple);
     }
 
@@ -482,12 +495,7 @@ pub const Parser = struct {
                 return errors.ParseError.MutuallyExclusive;
             }
             if (group.required and found_count == 0) {
-                if (self.cfg.exit_on_error) {
-                    const help_text = help.generateHelpWithConfig(self.allocator, self.spec, self.cfg.use_colors, self.cfg) catch std.process.exit(1);
-                    std.debug.print("{s}", .{help_text});
-                    self.allocator.free(help_text);
-                    std.process.exit(1);
-                }
+                if (self.cfg.exit_on_error) self.printHelpAndExitOnError();
                 return errors.ParseError.MissingRequired;
             }
         }
@@ -500,13 +508,30 @@ pub const Parser = struct {
         };
     }
 
+    /// Prints the generated help text and releases it.
+    fn printHelp(self: *Parser) !void {
+        const help_text = try help.generateHelpWithConfig(self.allocator, self.spec, self.cfg.use_colors, self.cfg);
+        std.debug.print("{s}", .{help_text});
+        self.allocator.free(help_text);
+    }
+
+    /// Prints help and exits with failure, used on parse errors.
+    fn printHelpAndExitOnError(self: *Parser) noreturn {
+        self.printHelp() catch std.process.exit(1);
+        std.process.exit(1);
+    }
+
+    /// Prints help and exits successfully when `exit_on_error` is set.
+    fn printHelpMaybeExit(self: *Parser) !void {
+        try self.printHelp();
+        if (self.cfg.exit_on_error) std.process.exit(0);
+    }
+
     fn checkDuplicateArgument(
-        self: *Parser,
         spec: *const ArgSpec,
         seen: *std.StringHashMap(void),
         dest: []const u8,
     ) !void {
-        _ = self;
         if (isRepeatableAction(spec.action)) return;
         if (seen.contains(dest)) return errors.ParseError.DuplicateArgument;
         try seen.put(dest, {});
@@ -533,10 +558,7 @@ pub const Parser = struct {
 
         if (arg_spec == null) {
             if (!is_short and utils.eql(name, constants.Builtins.help)) {
-                const help_text = try help.generateHelpWithConfig(self.allocator, self.spec, self.cfg.use_colors, self.cfg);
-                std.debug.print("{s}", .{help_text});
-                self.allocator.free(help_text);
-                if (self.cfg.exit_on_error) std.process.exit(0);
+                try self.printHelpMaybeExit();
                 return;
             }
             if (!is_short and utils.eql(name, constants.Builtins.version)) {
@@ -545,10 +567,7 @@ pub const Parser = struct {
                 return;
             }
             if (is_short and name[0] == 'h') {
-                const help_text = try help.generateHelpWithConfig(self.allocator, self.spec, self.cfg.use_colors, self.cfg);
-                std.debug.print("{s}", .{help_text});
-                self.allocator.free(help_text);
-                if (self.cfg.exit_on_error) std.process.exit(0);
+                try self.printHelpMaybeExit();
                 return;
             }
             if (is_short and name[0] == 'V') {
@@ -558,8 +577,27 @@ pub const Parser = struct {
             }
 
             if (!is_short) {
+                // Prefix options capture the suffix of --<prefix><suffix>.
+                for (self.spec.args) |*arg| {
+                    const raw_prefix = arg.prefix orelse continue;
+                    const prefix = std.mem.trimStart(u8, raw_prefix, "-");
+                    if (prefix.len == 0) continue;
+                    const prefix_matches = if (self.cfg.case_sensitive)
+                        std.mem.startsWith(u8, name, prefix)
+                    else
+                        std.ascii.startsWithIgnoreCase(name, prefix);
+                    if (!prefix_matches) continue;
+                    const suffix = name[prefix.len..];
+                    if (suffix.len == 0) continue;
+
+                    const stored = arg.prefix_store_value orelse suffix;
+                    const owned = try self.copyAndTrackSlice(result, stored);
+                    try result.put(arg.getDestination(), .{ .string = owned });
+                    return;
+                }
+
                 if (self.getNegatedLongSpec(name)) |negated| {
-                    try self.checkDuplicateArgument(negated.spec, seen, negated.spec.getDestination());
+                    try checkDuplicateArgument(negated.spec, seen, negated.spec.getDestination());
                     try result.put(negated.spec.getDestination(), .{ .boolean = negated.value });
                     return;
                 }
@@ -573,11 +611,11 @@ pub const Parser = struct {
 
         switch (spec.action) {
             .store_true => {
-                try self.checkDuplicateArgument(spec, seen, dest);
+                try checkDuplicateArgument(spec, seen, dest);
                 try result.put(dest, .{ .boolean = true });
             },
             .store_false => {
-                try self.checkDuplicateArgument(spec, seen, dest);
+                try checkDuplicateArgument(spec, seen, dest);
                 try result.put(dest, .{ .boolean = false });
             },
             .count => {
@@ -620,7 +658,7 @@ pub const Parser = struct {
                     cb(dest, decoded.value);
                 }
 
-                try self.checkDuplicateArgument(spec, seen, dest);
+                try checkDuplicateArgument(spec, seen, dest);
                 const value = try self.parseOwnedValue(result, decoded.value, spec.value_type);
                 try result.put(dest, value);
             },
@@ -628,12 +666,12 @@ pub const Parser = struct {
                 if (spec.callback) |cb| {
                     cb(dest, null);
                 }
-                try self.checkDuplicateArgument(spec, seen, dest);
+                try checkDuplicateArgument(spec, seen, dest);
                 // Store as boolean true for the result map
                 try result.put(dest, .{ .boolean = true });
             },
-            .store, .append => {
-                if (spec.nargs.isVariadic() and spec.action != .append) {
+            .store, .append, .extend => {
+                if (spec.nargs.isVariadic() and spec.action == .store) {
                     const value = try self.parseVariadicValues(tokenizer, result, spec);
                     if (spec.validator) |v| {
                         if (value == .array and value.array.len > 0) {
@@ -644,7 +682,7 @@ pub const Parser = struct {
                             }
                         }
                     }
-                    try self.checkDuplicateArgument(spec, seen, dest);
+                    try checkDuplicateArgument(spec, seen, dest);
                     try result.put(dest, value);
                 } else {
                     const next = tokenizer.peek();
@@ -717,25 +755,21 @@ pub const Parser = struct {
                             }
                         }
                     }
-                    if (spec.action == .append) {
+                    if (spec.action == .append or spec.action == .extend) {
                         try self.appendToResultArray(result, spec.getDestination(), decoded.value);
                     } else {
-                        try self.checkDuplicateArgument(spec, seen, dest);
+                        try checkDuplicateArgument(spec, seen, dest);
                         try result.put(dest, value);
                     }
                 }
             },
             .help => {
-                const help_text = try help.generateHelpWithConfig(self.allocator, self.spec, self.cfg.use_colors, self.cfg);
-                std.debug.print("{s}", .{help_text});
-                self.allocator.free(help_text);
-                if (self.cfg.exit_on_error) std.process.exit(0);
+                try self.printHelpMaybeExit();
             },
             .version => {
                 std.debug.print(constants.HelpFormat.version_format, .{ self.spec.name, self.spec.version orelse constants.Defaults.unknown_version });
                 if (self.cfg.exit_on_error) std.process.exit(0);
             },
-            else => {},
         }
     }
 
@@ -848,8 +882,12 @@ pub const Parser = struct {
             }
         }
 
-        try self.checkDuplicateArgument(spec, seen, dest);
-        try result.put(dest, value);
+        if (spec.action == .append or spec.action == .extend) {
+            try self.appendToResultArray(result, dest, decoded.value);
+        } else {
+            try checkDuplicateArgument(spec, seen, dest);
+            try result.put(dest, value);
+        }
     }
 
     fn handlePositional(self: *Parser, value_str: []const u8, index: usize, result: *ParseResult) !void {
@@ -933,6 +971,7 @@ pub const Parser = struct {
         const max = nargs.maxCount();
         const is_remainder = nargs == .remainder;
         var saved_indices: std.ArrayList(usize) = .empty;
+        defer saved_indices.deinit(self.allocator);
 
         while (true) {
             if (max) |m| if (count >= m) break;
@@ -959,7 +998,6 @@ pub const Parser = struct {
                 tokenizer.args[idx];
             items[i] = try self.copyAndTrackSlice(result, decoded);
         }
-        saved_indices.deinit(self.allocator);
 
         try result.ownArray(items);
         return .{ .array = items[0..count] };
@@ -993,6 +1031,9 @@ pub const Parser = struct {
             if (arg.dest) |d| {
                 if (std.mem.eql(u8, d, name)) return arg;
             }
+            for (arg.aliases) |alias| {
+                if (std.mem.eql(u8, alias, name)) return arg;
+            }
         }
         return null;
     }
@@ -1000,12 +1041,7 @@ pub const Parser = struct {
     fn validateRequired(self: *Parser, result: *ParseResult) !void {
         for (self.spec.args) |arg| {
             if (arg.required and !result.contains(arg.getDestination())) {
-                if (self.cfg.exit_on_error) {
-                    const help_text = help.generateHelpWithConfig(self.allocator, self.spec, self.cfg.use_colors, self.cfg) catch std.process.exit(1);
-                    std.debug.print("{s}", .{help_text});
-                    self.allocator.free(help_text);
-                    std.process.exit(1);
-                }
+                if (self.cfg.exit_on_error) self.printHelpAndExitOnError();
                 return errors.ParseError.MissingRequired;
             }
         }
@@ -1102,58 +1138,34 @@ pub const Parser = struct {
         }
     }
 
+    /// Renders a parsed value as text for comparisons; `buf` backs numeric values.
+    fn parsedValueText(value: types.ParsedValue, buf: *[128]u8) []const u8 {
+        return switch (value) {
+            .string => |s| s,
+            .int => |i| std.fmt.bufPrint(buf, "{d}", .{i}) catch "",
+            .uint => |u| std.fmt.bufPrint(buf, "{d}", .{u}) catch "",
+            .float => |f| std.fmt.bufPrint(buf, "{d}", .{f}) catch "",
+            .boolean => |b| if (b) "true" else "false",
+            .counter => |c| std.fmt.bufPrint(buf, "{d}", .{c}) catch "",
+            else => "",
+        };
+    }
+
     fn validateRequiredIf(self: *Parser, result: *ParseResult) !void {
         for (self.spec.args) |arg| {
             for (arg.required_if) |req| {
-                var triggered = false;
-                if (self.findArgSpec(req.when_arg)) |when_spec| {
-                    const dest = when_spec.getDestination();
-                    if (result.contains(dest)) {
-                        if (req.when_value) |val| {
-                            if (result.values.get(dest)) |p_val| {
-                                var p_val_str_buf: [128]u8 = undefined;
-                                const p_val_str = blk: {
-                                    switch (p_val) {
-                                        .string => |s| break :blk s,
-                                        .int => |i| break :blk std.fmt.bufPrint(&p_val_str_buf, "{d}", .{i}) catch "",
-                                        .uint => |u| break :blk std.fmt.bufPrint(&p_val_str_buf, "{d}", .{u}) catch "",
-                                        .float => |f| break :blk std.fmt.bufPrint(&p_val_str_buf, "{d}", .{f}) catch "",
-                                        .boolean => |b| break :blk if (b) "true" else "false",
-                                        .counter => |c| break :blk std.fmt.bufPrint(&p_val_str_buf, "{d}", .{c}) catch "",
-                                        else => break :blk "",
-                                    }
-                                };
-                                if (std.mem.eql(u8, p_val_str, val)) {
-                                    triggered = true;
-                                }
-                            }
-                        } else {
-                            triggered = true;
-                        }
-                    }
-                } else {
-                    if (result.contains(req.when_arg)) {
-                        if (req.when_value) |val| {
-                            if (result.values.get(req.when_arg)) |p_val| {
-                                var p_val_str_buf: [128]u8 = undefined;
-                                const p_val_str = blk: {
-                                    switch (p_val) {
-                                        .string => |s| break :blk s,
-                                        .int => |i| break :blk std.fmt.bufPrint(&p_val_str_buf, "{d}", .{i}) catch "",
-                                        .uint => |u| break :blk std.fmt.bufPrint(&p_val_str_buf, "{d}", .{u}) catch "",
-                                        .float => |f| break :blk std.fmt.bufPrint(&p_val_str_buf, "{d}", .{f}) catch "",
-                                        .boolean => |b| break :blk if (b) "true" else "false",
-                                        .counter => |c| break :blk std.fmt.bufPrint(&p_val_str_buf, "{d}", .{c}) catch "",
-                                        else => break :blk "",
-                                    }
-                                };
-                                if (std.mem.eql(u8, p_val_str, val)) {
-                                    triggered = true;
-                                }
-                            }
-                        } else {
-                            triggered = true;
-                        }
+                // Resolve the trigger argument to its destination once; fall
+                // back to the raw name when it is not a registered argument.
+                const dest = if (self.findArgSpec(req.when_arg)) |when_spec| when_spec.getDestination() else req.when_arg;
+
+                var triggered = result.contains(dest);
+                if (triggered) {
+                    if (req.when_value) |val| {
+                        var p_val_str_buf: [128]u8 = undefined;
+                        triggered = if (result.values.get(dest)) |p_val|
+                            std.mem.eql(u8, parsedValueText(p_val, &p_val_str_buf), val)
+                        else
+                            false;
                     }
                 }
 
@@ -2701,7 +2713,7 @@ test "Parser env_prefix derivation" {
         },
     };
 
-    var cfg = config_mod.Config{};
+    var cfg: config_mod.Config = .{};
     cfg.env_prefix = "MYAPP";
 
     var parser = try Parser.initWithConfig(allocator, spec, defaultIo(), &env_map, cfg);

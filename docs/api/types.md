@@ -16,7 +16,7 @@ This document covers all core types and compile-time version constants in args.z
 The library exposes the following compile-time constants for versioning:
 
 ```zig
-pub const VERSION = "0.0.9";
+pub const VERSION = "0.1.0";
 ```
 
 ## ValueType
@@ -322,13 +322,13 @@ pub const Config = struct {
 };
 ```
 
-### Presets
+### Defaults
 
-| Preset | Description |
-|--------|-------------|
-| `Config.default()` | All features enabled |
-| `Config.minimal()` | No colors, updates, or auto-exit |
-| `Config.verbose()` | Extra debugging info |
+`Config` fields default to the values declared in the internal zigantic schema; override any field directly:
+
+```zig
+const cfg: args.Config = .{ .use_colors = false, .silent_errors = true };
+```
 
 ### Config Notes
 

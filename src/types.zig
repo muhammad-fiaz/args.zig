@@ -2,7 +2,6 @@
 
 const std = @import("std");
 const constants = @import("constants.zig");
-const utils = @import("utils.zig");
 
 /// Represents all possible value types for command-line arguments.
 pub const ValueType = enum {
@@ -392,19 +391,7 @@ pub const ParseResult = struct {
     /// Get an enum value by name, converting the string value to the given enum type.
     pub fn getEnum(self: *const ParseResult, comptime T: type, name: []const u8) ?T {
         const str = self.getString(name) orelse return null;
-        const enum_info = @typeInfo(T).@"enum";
-        if (comptime @hasField(@TypeOf(enum_info), "field_names")) {
-            // Zig 0.17+: field_names is [:0]const u8 directly
-            inline for (enum_info.field_names) |ef_name| {
-                if (utils.eql(str, ef_name)) return @field(T, ef_name);
-            }
-        } else {
-            // Zig 0.16: fields is array of structs with .name
-            inline for (enum_info.fields) |field| {
-                if (utils.eql(str, field.name)) return @field(T, field.name);
-            }
-        }
-        return null;
+        return std.meta.stringToEnum(T, str);
     }
 
     /// Get a string value with a default fallback.
@@ -473,12 +460,7 @@ pub const ParseResult = struct {
 
     /// Get a byte-size value (in bytes) by name.
     pub fn getSize(self: *const ParseResult, name: []const u8) ?u64 {
-        const val = self.values.get(name) orelse return null;
-        return switch (val) {
-            .uint => |u| u,
-            .int => |i| if (i >= 0) @intCast(i) else null,
-            else => null,
-        };
+        return self.getDuration(name);
     }
 
     /// Returns true if a subcommand was matched during parsing.
@@ -490,7 +472,7 @@ pub const ParseResult = struct {
     /// (i.e., present in the values map — includes defaults applied at parse time).
     /// Use this when you need to distinguish between user-supplied and absent values.
     pub fn isPresent(self: *const ParseResult, name: []const u8) bool {
-        return self.values.contains(name);
+        return self.contains(name);
     }
 };
 

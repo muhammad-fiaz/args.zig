@@ -14,7 +14,7 @@ pub fn main(init: std.process.Init) !void {
             .{ .name = "verbose", .long = "verbose", .short = 'v', .help = "Verbose mode", .action = .store_true },
         };
 
-        // Uses Config.minimal() internally — no colors, minimal features
+        // quickParse uses a minimal config internally (no colors, no exit on error).
         var result = args.quickParse(allocator, &specs, "quick-example", init) catch |err| {
             if (err == args.ParseError.MissingRequired) {
                 std.debug.print("Usage: quick-example --name <NAME> [--verbose]\n", .{});

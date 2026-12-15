@@ -12,7 +12,7 @@ head:
 args.zig provides flexible configuration options to customize parser behavior.
 
 > [!TIP]
-> Use preset configs like `args.Config.default()`, `args.Config.minimal()`, or `args.Config.ci()` for quick setup. Override individual fields as needed.
+> Every config field has a schema default. Override individual fields directly, e.g. `.{ .use_colors = false, .silent_errors = true }`.
 
 ## Config Struct
 
@@ -127,88 +127,23 @@ const args = @import("args");
 
 args.initConfig(.{
     .use_colors = true,
-    .colors = args.ColorTheme.bright(),
+    .colors = .bright, // or .standard / .none
 });
 ```
 
-To fully disable color codes, set `use_colors = false` (all theme fields are ignored).
+To fully disable color codes, set `use_colors = false` (the theme is ignored).
 
-## Configuration Presets
+## Defaults and Overrides
 
-### Default Configuration
-
-All features enabled, strict parsing, and standard theme:
+`Config` fields default to the values declared in the internal zigantic schema (all features enabled, strict parsing, standard theme). Override only the fields you need:
 
 ```zig
 var parser = try args.ArgumentParser.init(allocator, .{
     .name = "myapp",
-    .config = args.Config.default(),
-});
-```
-
-### Minimal Configuration
-
-No colors, no exit on error, and silent:
-
-```zig
-var parser = try args.ArgumentParser.init(allocator, .{
-    .name = "myapp",
-    .config = args.Config.minimal(),
-});
-```
-
-### Verbose Configuration
-
-Extra debugging information showing all defaults and env vars:
-
-```zig
-var parser = try args.ArgumentParser.init(allocator, .{
-    .name = "myapp",
-    .config = args.Config.verbose(),
-});
-```
-
-### Colorful Configuration
-
-Forces colorful output with a bright preconfigured color theme:
-
-```zig
-var parser = try args.ArgumentParser.init(allocator, .{
-    .name = "myapp",
-    .config = args.Config.colorful(),
-});
-```
-
-### Testing Configuration
-
-Specifically configured for unit tests. Suppresses errors and disables exit behavior:
-
-```zig
-var parser = try args.ArgumentParser.init(allocator, .{
-    .name = "myapp",
-    .config = args.Config.testing(),
-});
-```
-
-### CI Configuration
-
-Strict mode, exit on error, and spelling suggestions, but disables all color codes (pipe-safe):
-
-```zig
-var parser = try args.ArgumentParser.init(allocator, .{
-    .name = "myapp",
-    .config = args.Config.ci(),
-});
-```
-
-### Production Configuration
-
-Enforces color themes, spelling suggestions, and exit on error:
-
-```zig
-var parser = try args.ArgumentParser.init(allocator, .{
-    .name = "myapp",
-    .config = args.Config.production(),
+    .config = .{
+        .use_colors = false, // pipe-safe output
+        .silent_errors = true,
+    },
 });
 ```
 
@@ -347,53 +282,30 @@ pub const ConfigWarning = struct {
     field: []const u8,
     message: []const u8,
     severity: ConfigWarningSeverity = .warning,
-    auto_resolved: bool = false,
 };
 ```
 
 ### Validate Config Combinations
 
-Call `validate` to check a configuration struct for inconsistent options:
+Call `args.config.validate` to check a configuration struct for inconsistent options:
 
 ```zig
 var warn_buf: [16]args.config.ConfigWarning = undefined;
-const count = config.validate(&warn_buf);
+const count = args.config.validate(cfg, &warn_buf);
 ```
 
 ### Auto-Resolve Conflicts
 
-You can obtain a safe, auto-resolved copy of any configuration by calling `autoResolve()`:
+You can obtain a safe, auto-resolved copy of any configuration with `args.config.autoResolve`:
 
 ```zig
-const conflicting_config = args.Config{
+const conflicting_config: args.Config = .{
     .parsing_mode = .permissive,
     .exit_on_error = true, // Conflict: exit_on_error has no effect in permissive
 };
 
-const clean_config = conflicting_config.autoResolve();
+const clean_config = args.config.autoResolve(conflicting_config);
 // clean_config.exit_on_error is now false
-```
-
-## Configuration Utility Methods
-
-### Config Merging
-
-You can shallow-merge two configurations using `.merge()`. Fields from the patch override default fields of the base:
-
-```zig
-const base = args.Config.default();
-const patch = args.Config{ .use_colors = false };
-
-const merged = base.merge(patch);
-// merged.use_colors is now false, while other fields remain default
-```
-
-### Config Snapshots
-
-Generate a perfect duplicate snapshot of the current configuration:
-
-```zig
-const copy = cfg.snapshot();
 ```
 
 ## Global Auto-Resolution & Utilities

@@ -1,12 +1,21 @@
 # args.zig Starter Project
 
-Demo CLI using [args.zig](https://github.com/muhammad-fiaz/args.zig) v0.0.8.
+Demo CLI using [args.zig](https://github.com/muhammad-fiaz/args.zig) v0.1.0.
 
 ## Prerequisites
 
-- Zig 0.16.0+
+- Zig 0.17.0+
 
 ## Setup
+
+The dependency in `build.zig.zon` points at the parent checkout (`.path = ".."`) so the
+starter builds from a clone of this repository. To use the published release instead, run:
+
+```bash
+zig fetch --save https://github.com/muhammad-fiaz/args.zig/archive/refs/tags/0.1.0.tar.gz
+```
+
+Then build:
 
 ```bash
 zig build

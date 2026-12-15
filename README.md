@@ -3,7 +3,7 @@
 <img  alt="cover" src="https://github.com/user-attachments/assets/6b4390a1-af10-4175-8c8b-c36f3868b398" />
 
 <a href="https://muhammad-fiaz.github.io/args.zig/"><img src="https://img.shields.io/badge/docs-muhammad--fiaz.github.io-blue" alt="Documentation"></a>
-<a href="https://ziglang.org/"><img src="https://img.shields.io/badge/Zig-0.16%2B%20%7C%200.17%2B-orange.svg?logo=zig" alt="Zig Version"></a>
+<a href="https://ziglang.org/"><img src="https://img.shields.io/badge/Zig-0.17%2B-orange.svg?logo=zig" alt="Zig Version"></a>
 <a href="https://github.com/muhammad-fiaz/args.zig"><img src="https://img.shields.io/github/stars/muhammad-fiaz/args.zig" alt="GitHub stars"></a>
 <a href="https://github.com/muhammad-fiaz/args.zig/issues"><img src="https://img.shields.io/github/issues/muhammad-fiaz/args.zig" alt="GitHub issues"></a>
 <a href="https://github.com/muhammad-fiaz/args.zig/pulls"><img src="https://img.shields.io/github/issues-pr/muhammad-fiaz/args.zig" alt="GitHub pull requests"></a>
@@ -98,29 +98,17 @@ A production-grade, high-performance command-line argument parsing library for Z
 - [**File Format Helpers**](https://muhammad-fiaz.github.io/args.zig/guide/options-flags#file-format-and-extension-helpers) - `addFormatOption`, `addExtensionOption` with explicit extension arrays
 - [**Custom Curly Braces & Custom Brackets**](https://muhammad-fiaz.github.io/args.zig/guide/options-flags#custom-brackets) - Auto-strip `{}`, `[]`, `<>`, `()` from inline values; configurable via `allow_brackets`
 - [**Fallback Parse API**](https://muhammad-fiaz.github.io/args.zig/api/parser#parseor) - `parseOr()` / `parseProcessOr()` with optional error callback for graceful error recovery
-- [**Well Tested**](CONTRIBUTING.md#running-tests) - Extensive test coverage (217+ tests)
+- [**Well Tested**](CONTRIBUTING.md#running-tests) - Extensive test coverage (250+ tests)
 
 
 ### Release Installation (Recommended)
 
-Install the stable release matching your Zig version:
+Requires Zig 0.17.0 or newer.
 
-**Zig 0.16+ / 0.17+ (v0.0.9) — Latest:**
-
-```bash
-zig fetch --save https://github.com/muhammad-fiaz/args.zig/archive/refs/tags/0.0.9.tar.gz
-```
-
-**Zig 0.16 (v0.0.8) — Previous Stable:**
+**v0.1.0 — Latest:**
 
 ```bash
-zig fetch --save https://github.com/muhammad-fiaz/args.zig/archive/refs/tags/0.0.8.tar.gz
-```
-
-**Zig 0.15 (v0.0.4):**
-
-```bash
-zig fetch --save https://github.com/muhammad-fiaz/args.zig/archive/refs/tags/0.0.4.tar.gz
+zig fetch --save https://github.com/muhammad-fiaz/args.zig/archive/refs/tags/0.1.0.tar.gz
 ```
 
 ### Nightly Installation
@@ -196,7 +184,7 @@ pub fn main(init: std.process.Init) !void {
 
 > [!NOTE]
 >
-> In Zig 0.16, the main function signature changed to `pub fn main(init: std.process.Init) !void`.
+> In Zig 0.17, the main function signature is `pub fn main(init: std.process.Init) !void`.
 > The `init` parameter gives you the full process context used by `args.zig`:
 >
 > - **`init.arena.allocator()`** — Arena allocator for the process lifetime, freed automatically on exit
@@ -204,7 +192,7 @@ pub fn main(init: std.process.Init) !void {
 > - **`init.io`** — I/O context for stdin, stdout, and stderr
 > - **`init.environ_map`** — Environment variables for process-aware parsing
 >
-> This is the recommended path for Zig 0.16+ because `parser.parseProcess(init)` can use the process args, I/O, and environment map directly.
+> This is the recommended path because `parser.parseProcess(init)` can use the process args, I/O, and environment map directly.
 
 ### Alternative: Using c_allocator (Simpler but requires libc)
 
@@ -228,7 +216,7 @@ pub fn main() !void {
 }
 ```
 
-### Feature Highlights for Zig 0.16+
+### Feature Highlights for Zig 0.17+
 
 - **Process-aware parsing** - `parseProcess(init)` reads from `init.minimal.args`, `init.io`, and `init.environ_map`
 - **Arena-backed allocation** - `init.arena.allocator()` is ideal for CLI apps that exit once and free everything automatically
@@ -677,7 +665,7 @@ Use `env_var`, `env_prefix` config, and `fromEnvOrDefault` for flexible configur
 var parser = try args.ArgumentParser.init(allocator, .{
     .name = "app",
     // Auto-derives env vars: MYAPP_DB_HOST, MYAPP_DB_PORT, etc.
-    .config = args.Config{ .env_prefix = "MYAPP" },
+    .config = .{ .env_prefix = "MYAPP" },
 });
 
 try parser.addOption("db-host", .{
@@ -696,12 +684,12 @@ try parser.fromEnvOrDefault("api-key", "MYAPP_API_KEY", "no-key-set", .{
 
 ## Configuration
 
-### Minimal Configuration
+Every `Config` field has a default, so you only override what you need:
 
 ```zig
 var parser = try args.ArgumentParser.init(allocator, .{
     .name = "myapp",
-    .config = args.Config.minimal(), // No colors, silent
+    .config = .{ .use_colors = false, .silent_errors = true },
 });
 ```
 
@@ -714,31 +702,31 @@ zig build
 # Run tests
 zig build test
 
-# Run all examples in one go
-zig build run-all-examples
+# Run all examples in one go (examples are opt-in)
+zig build -Dbuild-examples=true run-all-examples
 
-# Run examples
-zig build run-basic
-zig build run-advanced
-zig build run-config_modes
-zig build run-negated_flags
-zig build run-positional_validation
-zig build run-select_all
-zig build run-question_flow
-zig build run-include_exclude
-zig build run-include_exclude_strict
-zig build run-file_support
-zig build run-data_input_validation
-zig build run-network_endpoints
-zig build run-error_handling
-zig build run-subcommand_suggestions
-zig build run-decryption_options
+# Run a single example
+zig build -Dbuild-examples=true run-basic
+zig build -Dbuild-examples=true run-advanced
+zig build -Dbuild-examples=true run-config_modes
+zig build -Dbuild-examples=true run-negated_flags
+zig build -Dbuild-examples=true run-positional_validation
+zig build -Dbuild-examples=true run-select_all
+zig build -Dbuild-examples=true run-question_flow
+zig build -Dbuild-examples=true run-include_exclude
+zig build -Dbuild-examples=true run-include_exclude_strict
+zig build -Dbuild-examples=true run-file_support
+zig build -Dbuild-examples=true run-data_input_validation
+zig build -Dbuild-examples=true run-network_endpoints
+zig build -Dbuild-examples=true run-error_handling
+zig build -Dbuild-examples=true run-subcommand_suggestions
+zig build -Dbuild-examples=true run-decryption_options
 
-# Run benchmarks
-zig build bench
+# Run benchmarks (opt-in)
+zig build -Dbuild-benchmarks=true bench
 
 # Format code
-zig build fmt
+zig fmt src/ examples/ bench/ args-project-starter/src/
 ```
 
 ### Cross-Platform Validation
@@ -767,43 +755,58 @@ On Windows hosts, Linux/macOS test binaries can be compiled but not executed dir
 Run benchmarks to see the performance:
 
 ```bash
-zig build bench
+zig build -Dbuild-benchmarks=true bench
 ```
 
 ### Benchmark Results
 
-Typical results on modern hardware (10,000 iterations):
+Typical results on modern hardware (10,000 iterations, ReleaseFast, Windows x86_64):
 
-| Benchmark                    | Avg Time  | Throughput      |
+| Benchmark | Avg Time | Throughput |
 |------------------------------|-----------|-----------------|
-| Simple Flags (3 flags)          | ~33 μs    | ~30,000 ops/sec  |
-| Multiple Options (3 options)    | ~34 μs    | ~29,200 ops/sec  |
-| Positional Arguments            | ~24 μs    | ~40,700 ops/sec  |
-| Counters (-vvv -dd)             | ~24 μs    | ~41,800 ops/sec  |
-| Subcommands (2 subcommands)     | ~23 μs    | ~43,500 ops/sec  |
-| Mixed Arguments (complex CLI)   | ~40 μs    | ~24,600 ops/sec  |
-| Argument Groups                 | ~23 μs    | ~42,900 ops/sec  |
-| Callbacks                       | ~23 μs    | ~42,400 ops/sec  |
-| Negated Flags                   | ~22 μs    | ~45,000 ops/sec  |
-| Select/All Helpers              | ~25 μs    | ~39,500 ops/sec  |
-| Select/All CSV Strict Resolve   | ~53 μs    | ~18,800 ops/sec  |
-| Include/Exclude Strict Resolve  | ~31 μs    | ~31,800 ops/sec  |
-| Prompt Resolution (Parsed)      | ~24 μs    | ~41,600 ops/sec  |
-| Suggestion Lookup               | ~2 μs     | ~500,000 ops/sec |
-| Subcommand Suggestion Lookup    | ~2 μs     | ~500,000 ops/sec |
-| Help Text Generation            | ~46 μs    | ~21,500 ops/sec  |
-| Shell Completion Generation (Bash) | ~23 μs | ~43,300 ops/sec  |
-| Shell Completion Generation (Zsh)  | ~24 μs | ~41,900 ops/sec  |
-| Declarative Structs             | ~29 μs    | ~34,600 ops/sec  |
-| Expect Validation               | ~18 μs    | ~56,400 ops/sec  |
-| File Extension Validation       | ~21 μs    | ~47,100 ops/sec  |
-| File Name Policy Validation     | ~22 μs    | ~46,200 ops/sec  |
-| Typed Input Validation          | ~138 μs   | ~7,300 ops/sec   |
-| Decryption Option (Base64)      | ~30 μs    | ~33,000 ops/sec  |
+| Simple Flags (3 flags) | ~2.5 μs | ~397,000 ops/sec |
+| Multiple Options (3 options) | ~2.7 μs | ~370,000 ops/sec |
+| Positional Arguments | ~2.4 μs | ~425,000 ops/sec |
+| Counters (-vvv -dd) | ~1.8 μs | ~548,000 ops/sec |
+| Subcommands (2 subcommands) | ~0.93 μs | ~1,077,000 ops/sec |
+| Mixed Arguments (complex CLI) | ~4.8 μs | ~207,000 ops/sec |
+| Argument Groups | ~1.9 μs | ~521,000 ops/sec |
+| Callbacks | ~1.8 μs | ~550,000 ops/sec |
+| Expect Validation | ~1.4 μs | ~721,000 ops/sec |
+| Declarative Structs | ~2.7 μs | ~369,000 ops/sec |
+| Negated Flags | ~1.8 μs | ~558,000 ops/sec |
+| Select/All Helpers | ~1.8 μs | ~557,000 ops/sec |
+| Select/All CSV Strict Resolve | ~2.1 μs | ~469,000 ops/sec |
+| Include/Exclude Strict Resolve | ~2.3 μs | ~428,000 ops/sec |
+| Prompt Resolution (Parsed) | ~1.7 μs | ~580,000 ops/sec |
+| Suggestion Lookup | ~0.42 μs | ~2,384,000 ops/sec |
+| Subcommand Suggestion Lookup | ~0.26 μs | ~3,800,000 ops/sec |
+| File Extension Validation | ~1.2 μs | ~853,000 ops/sec |
+| File Name Policy Validation | ~1.1 μs | ~886,000 ops/sec |
+| Typed Input Validation | ~20.2 μs | ~49,500 ops/sec |
+| Decryption Option (Base64) | ~1.2 μs | ~866,000 ops/sec |
+| Help Text Generation | ~3.4 μs | ~293,000 ops/sec |
+| Shell Completion Generation (Bash) | ~1.5 μs | ~647,000 ops/sec |
+| Shell Completion Generation (Zsh) | ~1.6 μs | ~613,000 ops/sec |
+| Export / Introspection API | ~2.4 μs | ~415,000 ops/sec |
+| Bracketed List Parsing ({a,b,c}) | ~0.79 μs | ~1,263,000 ops/sec |
+| Duration Parsing (1h30m) | ~1.2 μs | ~813,000 ops/sec |
+| Size Parsing (1GB) | ~1.1 μs | ~871,000 ops/sec |
+| ParseOr Fallback (invalid args) | ~1.3 μs | ~791,000 ops/sec |
+| Mutual Exclusion | ~2.7 μs | ~371,000 ops/sec |
+| Requires Relation | ~2.6 μs | ~390,000 ops/sec |
+| Required-If Relation | ~2.3 μs | ~434,000 ops/sec |
+| Case-Insensitive Parsing | ~1.8 μs | ~569,000 ops/sec |
+| Secret Option | ~0.69 μs | ~1,445,000 ops/sec |
+| Env Option | ~1.1 μs | ~882,000 ops/sec |
+| Range Validation (int + float) | ~1.9 μs | ~523,000 ops/sec |
+| Char-Range Validation | ~1.5 μs | ~674,000 ops/sec |
+| Format Validation | ~0.73 μs | ~1,372,000 ops/sec |
+| Extension Validation | ~0.65 μs | ~1,540,000 ops/sec |
 
 
 > [!NOTE]
-> Results vary based on hardware and system load. Tested on Windows x86_64 with Zig 0.16.0.
+> Results vary based on hardware and system load. Tested on Windows x86_64 with Zig 0.17.1.
 > If you want the latest release benchmarks, you can find them on the repository [releases](https://github.com/muhammad-fiaz/args.zig/releases).
 
 ## Documentation
@@ -819,7 +822,7 @@ Full documentation is available at [muhammad-fiaz.github.io/args.zig](https://mu
 > ```bash
 > git clone https://github.com/muhammad-fiaz/args.zig.git
 > cd args.zig
-> git checkout 0.0.7   # or any release tag
+> git checkout 0.1.0   # or any release tag
 > zig build docs
 > ```
 > This generates a local docs site in `docs/.vitepress/dist/` that you can open in your browser.

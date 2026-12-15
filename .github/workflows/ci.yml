@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  ZIG_VERSION: 0.16.0
+  ZIG_VERSION: 0.17.1
 
 jobs:
   verify:
@@ -24,11 +24,14 @@ jobs:
         with:
           version: ${{ env.ZIG_VERSION }}
       - name: Check formatting
-        run: zig fmt --check src/ examples/
+        run: zig fmt --check src/ examples/ bench/ args-project-starter/src/
       - name: Test
         run: zig build test --summary all
       - name: Examples
-        run: zig build run-all-examples
+        run: zig build -Dbuild-examples=true run-all-examples
+      - name: Starter project
+        run: zig build --summary all
+        working-directory: ./args-project-starter
 
   test-linux:
     name: ${{ matrix.name }}

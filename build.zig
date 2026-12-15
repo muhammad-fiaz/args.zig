@@ -1,34 +1,36 @@
 const std = @import("std");
 
-/// Forward extra CLI args to a run step in a way compatible with both Zig 0.16
-/// and 0.17+. In 0.17 the `b.args` field was removed and replaced by
-/// `run.addPassthruArgs()`. We detect this at comptime via `@hasDecl`.
-inline fn passthruArgs(run: *std.Build.Step.Run, b: *std.Build) void {
-    if (comptime @hasDecl(std.Build.Step.Run, "addPassthruArgs")) {
-        run.addPassthruArgs();
-    } else {
-        // Zig 0.16: b.args is a nullable []const []const u8 field on Build.
-        if (b.args) |args| run.addArgs(args);
-    }
-}
-
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
 
-    // Create the args module
-    const args_module = b.createModule(.{
-        .root_source_file = b.path("src/args.zig"),
-    });
+    // zigantic is an internal implementation detail used to validate internal
+    // configuration. Consumers never import it directly.
+    const zigantic_module = b.dependency("zigantic", .{
+        .target = target,
+        .optimize = optimize,
+    }).module("zigantic");
+
+    // tint is the internal color engine. Like zigantic it is an implementation
+    // detail and never appears in the public API.
+    const tint_module = b.dependency("tint", .{
+        .target = target,
+        .optimize = optimize,
+    }).module("tint");
 
     // Expose the module for external projects that depend on this package.
-    _ = b.addModule("args", .{
+    const args_module = b.addModule("args", .{
         .root_source_file = b.path("src/args.zig"),
+        .target = target,
+        .optimize = optimize,
     });
+    args_module.addImport("zigantic", zigantic_module);
+    args_module.addImport("tint", tint_module);
 
     // Opt-in examples (not built by default).
     // When consumed as a library dependency these steps are never created.
-    // Build them with `zig build example-<name>` or `zig build -Dbuild-examples=true`.
+    // Enable them with `-Dbuild-examples=true`, then use
+    // `zig build -Dbuild-examples=true example-<name>` or `run-<name>`.
     const build_examples = b.option(bool, "build-examples", "Build example programs") orelse false;
 
     if (build_examples) {
@@ -105,7 +107,7 @@ pub fn build(b: *std.Build) void {
 
             const run_exe = b.addRunArtifact(exe);
             run_exe.step.dependOn(&install_exe.step);
-            passthruArgs(run_exe, b);
+            run_exe.addPassthruArgs();
 
             const run_step = b.step("run-" ++ example.name, "Run " ++ example.name ++ " example");
             run_step.dependOn(&run_exe.step);
@@ -118,12 +120,7 @@ pub fn build(b: *std.Build) void {
 
     // Unit tests
     const tests = b.addTest(.{
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/args.zig"),
-            .target = target,
-            .optimize = optimize,
-            .link_libc = true,
-        }),
+        .root_module = args_module,
     });
 
     if (target.result.os.tag == .windows) {
@@ -131,7 +128,7 @@ pub fn build(b: *std.Build) void {
     }
 
     const run_tests = b.addRunArtifact(tests);
-    passthruArgs(run_tests, b);
+    run_tests.addPassthruArgs();
     const test_step = b.step("test", "Run unit tests");
     test_step.dependOn(&run_tests.step);
 
@@ -140,6 +137,17 @@ pub fn build(b: *std.Build) void {
     const build_benchmarks = b.option(bool, "build-benchmarks", "Build benchmark program") orelse false;
 
     if (build_benchmarks) {
+        // Benchmarks must measure optimized library code: build dedicated
+        // ReleaseFast instances of args and zigantic instead of reusing the
+        // Debug-configured modules used by the default artifacts.
+        const bench_args_module = b.createModule(.{
+            .root_source_file = b.path("src/args.zig"),
+            .target = target,
+            .optimize = .ReleaseFast,
+        });
+        bench_args_module.addImport("zigantic", zigantic_module);
+        bench_args_module.addImport("tint", tint_module);
+
         const bench_exe = b.addExecutable(.{
             .name = "benchmark",
             .root_module = b.createModule(.{
@@ -149,7 +157,7 @@ pub fn build(b: *std.Build) void {
                 .link_libc = true,
             }),
         });
-        bench_exe.root_module.addImport("args", args_module);
+        bench_exe.root_module.addImport("args", bench_args_module);
 
         if (target.result.os.tag == .windows) {
             bench_exe.root_module.linkSystemLibrary("ws2_32", .{});
@@ -158,7 +166,7 @@ pub fn build(b: *std.Build) void {
         const install_bench = b.addInstallArtifact(bench_exe, .{});
         const run_bench = b.addRunArtifact(bench_exe);
         run_bench.step.dependOn(&install_bench.step);
-        passthruArgs(run_bench, b);
+        run_bench.addPassthruArgs();
 
         run_bench_step.dependOn(&run_bench.step);
     }
@@ -167,11 +175,7 @@ pub fn build(b: *std.Build) void {
     const docs_step = b.step("docs", "Generate documentation");
     const docs_obj = b.addObject(.{
         .name = "args",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/args.zig"),
-            .target = target,
-            .optimize = optimize,
-        }),
+        .root_module = args_module,
     });
     const install_docs = b.addInstallDirectory(.{
         .source_dir = docs_obj.getEmittedDocs(),
@@ -191,12 +195,7 @@ pub fn build(b: *std.Build) void {
     const lib = b.addLibrary(.{
         .name = "args",
         .linkage = .static,
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/args.zig"),
-            .target = target,
-            .optimize = optimize,
-            .link_libc = true,
-        }),
+        .root_module = args_module,
     });
     b.installArtifact(lib);
 }

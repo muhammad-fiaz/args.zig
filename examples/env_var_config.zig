@@ -13,7 +13,7 @@ pub fn main(init: std.process.Init) !void {
         .name = "env-demo",
         .version = "1.0.0",
         .description = "Demonstrates environment variable configuration",
-        .config = args.Config{
+        .config = .{
             .env_prefix = "MYAPP",
         },
     });

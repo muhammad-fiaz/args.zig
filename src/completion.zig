@@ -57,9 +57,11 @@ fn generateBashCompletion(allocator: std.mem.Allocator, spec: CommandSpec) ![]co
 
     if (spec.subcommands.len > 0) {
         try writer.writeAll("    local cmds=\"");
-        for (spec.subcommands, 0..) |sub, i| {
+        var first = true;
+        for (spec.subcommands) |sub| {
             if (sub.hidden) continue;
-            if (i > 0) try writer.writeAll(" ");
+            if (!first) try writer.writeAll(" ");
+            first = false;
             try writer.writeAll(sub.name);
         }
         try writer.writeAll("\"\n");

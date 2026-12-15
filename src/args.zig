@@ -71,7 +71,7 @@ pub const Validators = validation.Validators;
 pub const ColorTheme = utils.ColorTheme;
 
 /// Current library version string.
-pub const VERSION = "0.0.9";
+pub const VERSION = "0.1.0";
 
 fn pickExtensionValidator(
     comptime allowed_extensions: []const []const u8,
@@ -135,6 +135,11 @@ pub const ArgumentParser = struct {
     pub fn init(allocator: std.mem.Allocator, options: InitOptions) !ArgumentParser {
         const cfg = options.config orelse config.getConfig();
 
+        // Reject configurations that violate scalar constraints.
+        if (!config.hasValidScalars(cfg)) {
+            return errors.SchemaError.InvalidConfig;
+        }
+
         return .{
             .allocator = allocator,
             .name = if (options.name.len > 0) options.name else (cfg.app_name orelse constants.Defaults.program_name),
@@ -157,7 +162,6 @@ pub const ArgumentParser = struct {
     /// Releases all resources allocated by the parser.
     pub fn deinit(self: *ArgumentParser) void {
         self.args.deinit(self.allocator);
-        for (self.groups.items) |*g| g.deinit(self.allocator);
         self.groups.deinit(self.allocator);
         self.subcommands.deinit(self.allocator);
         for (self.mutual_exclusions.items) |group| {
@@ -181,6 +185,11 @@ pub const ArgumentParser = struct {
         var s = spec;
         if (self.current_group) |group| {
             s.group = group.name;
+        }
+
+        // Validate structural invariants (name, aliases, choices, ...).
+        if (!s.isValid()) {
+            return errors.SchemaError.InvalidConfig;
         }
 
         if (self.hasArg(s.name)) return error.DuplicateArgument;
@@ -1358,6 +1367,8 @@ pub const ArgumentParser = struct {
             .short = verbose_options.short,
             .help = verbose_options.help,
             .dest = verbose_options.dest orelse constants.Defaults.verbose_name,
+            .hidden = verbose_options.hidden,
+            .aliases = verbose_options.aliases,
         });
         try self.addArg(.{
             .name = quiet_options.name,
@@ -1495,7 +1506,7 @@ pub const ArgumentParser = struct {
     /// Adds a prefix-matching option that captures the suffix after a prefix.
     /// Useful for --with-* / --without-* / --enable-* / --disable-* style flags.
     /// e.g. --with-feature-x stores "feature-x" in the dest.
-    pub fn addPrefixOption(self: *ArgumentParser, _prefix: []const u8, options: struct {
+    pub fn addPrefixOption(self: *ArgumentParser, prefix: []const u8, options: struct {
         name: []const u8 = "prefix",
         help: ?[]const u8 = null,
         dest: ?[]const u8 = null,
@@ -1504,16 +1515,18 @@ pub const ArgumentParser = struct {
         deprecated: ?[]const u8 = null,
         store_value: ?[]const u8 = null,
     }) !void {
-        // Prefix matching is handled at parse time in the tokenizer/parser.
-        // This method registers a placeholder that enables the prefix-handling path.
-        _ = _prefix;
-        _ = options.store_value;
-        try self.addFlag(options.name, .{
+        try self.addArg(.{
+            .name = options.name,
+            .long = options.name,
             .help = options.help,
+            .action = .store_true,
+            .value_type = .bool,
             .dest = options.dest,
             .hidden = options.hidden,
             .aliases = options.aliases,
             .deprecated = options.deprecated,
+            .prefix = prefix,
+            .prefix_store_value = options.store_value,
         });
     }
 
@@ -1522,6 +1535,8 @@ pub const ArgumentParser = struct {
         short: ?u8 = null,
         help: ?[]const u8 = null,
         dest: ?[]const u8 = null,
+        hidden: bool = false,
+        aliases: []const []const u8 = &.{},
     }) !void {
         try self.addArg(.{
             .name = name,
@@ -1531,6 +1546,8 @@ pub const ArgumentParser = struct {
             .action = .count,
             .value_type = .counter,
             .dest = options.dest,
+            .hidden = options.hidden,
+            .aliases = options.aliases,
         });
     }
 
@@ -1748,16 +1765,7 @@ pub const ArgumentParser = struct {
         aliases: []const []const u8 = &.{},
         deprecated: ?[]const u8 = null,
     }) !void {
-        try self.addOption(options.name, .{
-            .short = options.short,
-            .help = options.help,
-            .dest = options.dest,
-            .env_var = options.env_var,
-            .hidden = options.hidden,
-            .aliases = options.aliases,
-            .deprecated = options.deprecated,
-            .metavar = constants.Metavars.list,
-        });
+        return self.addListFilterOption(options);
     }
 
     /// Adds a conventional `--exclude` option for comma-separated target filters.
@@ -1771,6 +1779,11 @@ pub const ArgumentParser = struct {
         aliases: []const []const u8 = &.{},
         deprecated: ?[]const u8 = null,
     }) !void {
+        return self.addListFilterOption(options);
+    }
+
+    /// Shared implementation for the include/exclude filter options.
+    fn addListFilterOption(self: *ArgumentParser, options: anytype) !void {
         try self.addOption(options.name, .{
             .short = options.short,
             .help = options.help,
@@ -2101,6 +2114,9 @@ pub const ArgumentParser = struct {
             if (arg.dest) |d| {
                 if (std.mem.eql(u8, d, name)) return arg;
             }
+            for (arg.aliases) |alias| {
+                if (std.mem.eql(u8, alias, name)) return arg;
+            }
         }
         return null;
     }
@@ -2248,15 +2264,24 @@ pub const ArgumentParser = struct {
         min: ?T = null,
         max: ?T = null,
     }) !void {
-        if (T == i64 or T == i32 or T == isize or T == u64 or T == u32) {
-            const validator_fn = validation.Validators.intRange(
-                if (options.min) |m| @intCast(m) else null,
-                if (options.max) |m| @intCast(m) else null,
-            );
+        if (@typeInfo(T) == .int) {
+            // Unsigned types use the unsigned validator so the full u64 range
+            // stays reachable; signed types cast to the validator's i64 range.
+            const is_unsigned = @typeInfo(T).int.signedness == .unsigned;
+            const validator_fn = if (comptime is_unsigned)
+                validation.Validators.uintRange(
+                    if (options.min) |m| m else 0,
+                    if (options.max) |m| m else std.math.maxInt(u64),
+                )
+            else
+                validation.Validators.intRange(
+                    if (options.min) |m| std.math.cast(i64, m) orelse std.math.maxInt(i64) else null,
+                    if (options.max) |m| std.math.cast(i64, m) orelse std.math.maxInt(i64) else null,
+                );
             try self.addOption(name, .{
                 .short = options.short,
                 .help = options.help,
-                .value_type = .int,
+                .value_type = if (comptime is_unsigned) .uint else .int,
                 .default = options.default,
                 .required = options.required,
                 .dest = options.dest,
@@ -2425,14 +2450,14 @@ pub const ArgumentParser = struct {
 
     /// Automatically resolves any configuration conflicts in the active parser's config.
     pub fn configureAutoResolve(self: *ArgumentParser) void {
-        self.cfg = self.cfg.autoResolve();
+        self.cfg = config.autoResolve(self.cfg);
     }
 
     /// Gets a list of configuration warnings for the active configuration.
     /// The caller must provide a slice of `ConfigWarning` to be filled.
     /// Returns the number of warnings written.
     pub fn getConfigWarnings(self: *const ArgumentParser, buf: []config.ConfigWarning) usize {
-        return self.cfg.validate(buf);
+        return config.validate(self.cfg, buf);
     }
 
     /// Adds an option with an environment variable fallback and default value.
@@ -2491,12 +2516,12 @@ pub const ArgumentParser = struct {
 
     /// Returns the number of defined arguments.
     pub fn argCount(self: *ArgumentParser) usize {
-        return self.args.items.len;
+        return self.totalArgCount();
     }
 
     /// Returns the number of defined subcommands.
     pub fn subcommandCount(self: *ArgumentParser) usize {
-        return self.subcommands.items.len;
+        return self.totalSubcommandCount();
     }
 
     /// Adds a required option.
@@ -2602,28 +2627,12 @@ pub fn parseInto(
         return error.MissingProcessInit;
 
     var opts: T = undefined;
-    // Use a comptime helper to iterate struct fields compatibly across
-    // Zig 0.16 (builtin.Type.Struct has .fields[]) and
-    // Zig 0.17 (lang.Type.Struct has .field_names[] / .field_types[]).
     const struct_info = @typeInfo(T).@"struct";
-    const field_count = comptime if (@hasField(@TypeOf(struct_info), "fields"))
-        struct_info.fields.len
-    else
-        struct_info.field_names.len;
 
     comptime var fi: usize = 0;
-    inline while (fi < field_count) : (fi += 1) {
-        const field_name: [:0]const u8 = if (@hasField(@TypeOf(struct_info), "fields"))
-            struct_info.fields[fi].name
-        else
-            struct_info.field_names[fi];
-
-        const FT: type = if (@hasField(@TypeOf(struct_info), "fields"))
-            struct_info.fields[fi].type
-        else
-            struct_info.field_types[fi];
-
-        const InnerType = if (@typeInfo(FT) == .optional) @typeInfo(FT).optional.child else FT;
+    inline while (fi < struct_info.field_names.len) : (fi += 1) {
+        const field_name = struct_info.field_names[fi];
+        const FT = struct_info.field_types[fi];
 
         const kebab_name = comptime blk: {
             var buf: [field_name.len]u8 = undefined;
@@ -2645,17 +2654,29 @@ pub fn parseInto(
         } else if (FT == ?[]const u8) {
             @field(opts, field_name) = if (val_opt) |v| v.asString() else null;
         } else if (FT == i32) {
-            @field(opts, field_name) = if (val_opt) |v| @as(i32, @intCast(v.asInt() orelse 0)) else 0;
+            @field(opts, field_name) = if (val_opt) |v|
+                std.math.cast(i32, v.asInt() orelse 0) orelse return error.InvalidValue
+            else
+                0;
         } else if (FT == ?i32) {
-            @field(opts, field_name) = if (val_opt) |v| @as(?i32, @intCast(v.asInt())) else null;
+            @field(opts, field_name) = if (val_opt) |v| blk: {
+                const raw = v.asInt() orelse break :blk null;
+                break :blk std.math.cast(i32, raw) orelse return error.InvalidValue;
+            } else null;
         } else if (FT == i64) {
             @field(opts, field_name) = if (val_opt) |v| (v.asInt() orelse 0) else 0;
         } else if (FT == ?i64) {
             @field(opts, field_name) = if (val_opt) |v| v.asInt() else null;
         } else if (FT == u32) {
-            @field(opts, field_name) = if (val_opt) |v| @as(u32, @intCast(v.asUint() orelse 0)) else 0;
+            @field(opts, field_name) = if (val_opt) |v|
+                std.math.cast(u32, v.asUint() orelse 0) orelse return error.InvalidValue
+            else
+                0;
         } else if (FT == ?u32) {
-            @field(opts, field_name) = if (val_opt) |v| @as(?u32, @intCast(v.asUint())) else null;
+            @field(opts, field_name) = if (val_opt) |v| blk: {
+                const raw = v.asUint() orelse break :blk null;
+                break :blk std.math.cast(u32, raw) orelse return error.InvalidValue;
+            } else null;
         } else if (FT == u64) {
             @field(opts, field_name) = if (val_opt) |v| (v.asUint() orelse 0) else 0;
         } else if (FT == ?u64) {
@@ -2672,61 +2693,17 @@ pub fn parseInto(
             const enum_info = @typeInfo(FT).@"enum";
             if (val_opt) |v| {
                 const str = v.asString() orelse return error.InvalidValue;
-                const field_count_e = comptime if (@hasField(@TypeOf(enum_info), "field_names"))
-                    enum_info.field_names.len
-                else
-                    enum_info.fields.len;
-                comptime var ei: usize = 0;
-                inline while (ei < field_count_e) : (ei += 1) {
-                    const ef_name: [:0]const u8 = if (@hasField(@TypeOf(enum_info), "field_names"))
-                        enum_info.field_names[ei]
-                    else
-                        enum_info.fields[ei].name;
-                    if (std.mem.eql(u8, ef_name, str)) {
-                        @field(opts, field_name) = @field(InnerType, ef_name);
-                        break;
-                    }
-                } else return error.InvalidValue;
+                @field(opts, field_name) = std.meta.stringToEnum(FT, str) orelse return error.InvalidValue;
             } else {
-                const first_name: [:0]const u8 = if (@hasField(@TypeOf(enum_info), "field_names"))
-                    if (enum_info.field_names.len > 0) enum_info.field_names[0] else ""
-                else if (enum_info.fields.len > 0) enum_info.fields[0].name else "";
-                const field_count_e = comptime if (@hasField(@TypeOf(enum_info), "field_names"))
-                    enum_info.field_names.len
-                else
-                    enum_info.fields.len;
-                comptime var ei: usize = 0;
-                inline while (ei < field_count_e) : (ei += 1) {
-                    const ef_name: [:0]const u8 = if (@hasField(@TypeOf(enum_info), "field_names"))
-                        enum_info.field_names[ei]
-                    else
-                        enum_info.fields[ei].name;
-                    if (std.mem.eql(u8, ef_name, first_name)) {
-                        @field(opts, field_name) = @field(InnerType, ef_name);
-                        break;
-                    }
-                }
+                if (enum_info.field_names.len == 0) return error.InvalidValue;
+                @field(opts, field_name) = @field(FT, enum_info.field_names[0]);
             }
         } else if (@typeInfo(FT) == .optional and @typeInfo(@typeInfo(FT).optional.child) == .@"enum") {
             const InnerEnum = @typeInfo(FT).optional.child;
-            const enum_info = @typeInfo(InnerEnum).@"enum";
             if (val_opt) |v| {
                 const str = v.asString() orelse return error.InvalidValue;
-                const field_count_e = comptime if (@hasField(@TypeOf(enum_info), "field_names"))
-                    enum_info.field_names.len
-                else
-                    enum_info.fields.len;
-                comptime var ei: usize = 0;
-                inline while (ei < field_count_e) : (ei += 1) {
-                    const ef_name: [:0]const u8 = if (@hasField(@TypeOf(enum_info), "field_names"))
-                        enum_info.field_names[ei]
-                    else
-                        enum_info.fields[ei].name;
-                    if (std.mem.eql(u8, ef_name, str)) {
-                        @field(opts, field_name) = @field(InnerEnum, ef_name);
-                        break;
-                    }
-                } else return error.InvalidValue;
+                const parsed = std.meta.stringToEnum(InnerEnum, str) orelse return error.InvalidValue;
+                @field(opts, field_name) = parsed;
             } else {
                 @field(opts, field_name) = null;
             }
@@ -2980,31 +2957,21 @@ fn appendFilterValue(
     try items.append(allocator, owned);
 }
 
-fn normalizeFilterValue(raw_value: []const u8, options: IncludeExcludeStrictOptions) ![]const u8 {
-    if (options.choices.len == 0) return raw_value;
+/// Normalizes a value against allowed choices, optionally accepting a unique prefix.
+fn normalizeChoiceValue(
+    raw_value: []const u8,
+    choices: []const []const u8,
+    case_sensitive: bool,
+    allow_prefix_match: bool,
+) ![]const u8 {
+    if (choices.len == 0) return raw_value;
 
-    if (pickChoiceByName(raw_value, options.choices, options.case_sensitive)) |matched| {
+    if (pickChoiceByName(raw_value, choices, case_sensitive)) |matched| {
         return matched;
     }
 
-    if (options.allow_prefix_match) {
-        if (pickChoiceByUniquePrefix(raw_value, options.choices, options.case_sensitive)) |matched| {
-            return matched;
-        }
-    }
-
-    return error.InvalidChoice;
-}
-
-fn normalizeSelectedValue(raw_value: []const u8, options: SelectOrAllStrictOptions) ![]const u8 {
-    if (options.choices.len == 0) return raw_value;
-
-    if (pickChoiceByName(raw_value, options.choices, options.case_sensitive)) |matched| {
-        return matched;
-    }
-
-    if (options.allow_prefix_match) {
-        if (pickChoiceByUniquePrefix(raw_value, options.choices, options.case_sensitive)) |matched| {
+    if (allow_prefix_match) {
+        if (pickChoiceByUniquePrefix(raw_value, choices, case_sensitive)) |matched| {
             return matched;
         }
     }
@@ -3048,7 +3015,7 @@ pub fn resolveSelectOrAllStrict(
     }
 
     for (items) |raw_item| {
-        const normalized = try normalizeSelectedValue(raw_item, options);
+        const normalized = try normalizeChoiceValue(raw_item, options.choices, options.case_sensitive, options.allow_prefix_match);
         try appendFilterValue(allocator, &selected_out, normalized, options.case_sensitive, options.dedupe);
     }
 
@@ -3112,12 +3079,12 @@ pub fn resolveIncludeExcludeStrict(
             }
         }
 
-        const normalized = try normalizeFilterValue(raw_item, options);
+        const normalized = try normalizeChoiceValue(raw_item, options.choices, options.case_sensitive, options.allow_prefix_match);
         try appendFilterValue(allocator, &include_out, normalized, options.case_sensitive, options.dedupe);
     }
 
     for (exclude_items) |raw_item| {
-        const normalized = try normalizeFilterValue(raw_item, options);
+        const normalized = try normalizeChoiceValue(raw_item, options.choices, options.case_sensitive, options.allow_prefix_match);
         try appendFilterValue(allocator, &exclude_out, normalized, options.case_sensitive, options.dedupe);
     }
 
@@ -3258,7 +3225,7 @@ pub fn quickParse(
     name: []const u8,
     init: std.process.Init,
 ) !ParseResult {
-    var p = try ArgumentParser.init(allocator, .{ .name = name, .config = Config.minimal() });
+    var p = try ArgumentParser.init(allocator, .{ .name = name, .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true } });
     defer p.deinit();
     for (specs) |spec| {
         try p.addArg(spec);
@@ -3273,7 +3240,7 @@ pub fn createParser(allocator: std.mem.Allocator, name: []const u8) !ArgumentPar
 
 /// Creates a minimal parser with no extra features (no colors).
 pub fn createMinimalParser(allocator: std.mem.Allocator, name: []const u8) !ArgumentParser {
-    return ArgumentParser.init(allocator, .{ .name = name, .config = Config.minimal() });
+    return ArgumentParser.init(allocator, .{ .name = name, .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true } });
 }
 
 test "ArgumentParser basic usage" {
@@ -3283,7 +3250,7 @@ test "ArgumentParser basic usage" {
         .name = "myapp",
         .version = "1.0.0",
         .description = "A test application",
-        .config = Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     defer ap.deinit();
 
@@ -3305,7 +3272,7 @@ test "ArgumentParser counter" {
 
     var ap = try ArgumentParser.init(allocator, .{
         .name = "test",
-        .config = Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     defer ap.deinit();
 
@@ -3324,7 +3291,7 @@ test "ArgumentParser with choices" {
 
     var ap = try ArgumentParser.init(allocator, .{
         .name = "test",
-        .config = Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     defer ap.deinit();
 
@@ -3345,7 +3312,7 @@ test "ArgumentParser with default values" {
 
     var ap = try ArgumentParser.init(allocator, .{
         .name = "test",
-        .config = Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     defer ap.deinit();
 
@@ -3369,7 +3336,7 @@ test "ArgumentParser help generation" {
         .name = "myapp",
         .version = "2.0.0",
         .description = "My application",
-        .config = Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     defer ap.deinit();
 
@@ -3387,7 +3354,7 @@ test "ArgumentParser usage generation" {
 
     var ap = try ArgumentParser.init(allocator, .{
         .name = "myapp",
-        .config = Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     defer ap.deinit();
 
@@ -3405,7 +3372,7 @@ test "ArgumentParser completion generation" {
 
     var ap = try ArgumentParser.init(allocator, .{
         .name = "myapp",
-        .config = Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     defer ap.deinit();
 
@@ -3423,7 +3390,7 @@ test "ArgumentParser version" {
     var ap = try ArgumentParser.init(allocator, .{
         .name = "myapp",
         .version = "3.0.0",
-        .config = Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     defer ap.deinit();
 
@@ -3435,7 +3402,7 @@ test "ArgumentParser integer options" {
 
     var ap = try ArgumentParser.init(allocator, .{
         .name = "test",
-        .config = Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     defer ap.deinit();
 
@@ -3454,7 +3421,7 @@ test "ArgumentParser float options" {
 
     var ap = try ArgumentParser.init(allocator, .{
         .name = "test",
-        .config = Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     defer ap.deinit();
 
@@ -3471,7 +3438,7 @@ test "ArgumentParser float options" {
 test "quick parse function" {
     const allocator = std.testing.allocator;
 
-    config.initConfig(Config.minimal());
+    config.initConfig(.{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true });
     defer config.resetConfig();
 
     const spec = [_]ArgSpec{
@@ -3487,7 +3454,7 @@ test "quick parse function" {
 
 test "getLibraryVersion" {
     const ver = getLibraryVersion();
-    try std.testing.expectEqualStrings("0.0.9", ver);
+    try std.testing.expectEqualStrings("0.1.0", ver);
 }
 
 test "ArgumentParser subcommand" {
@@ -3495,7 +3462,7 @@ test "ArgumentParser subcommand" {
 
     var ap = try ArgumentParser.init(allocator, .{
         .name = "git",
-        .config = Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     defer ap.deinit();
 
@@ -3520,7 +3487,7 @@ test "ArgumentParser inline value" {
 
     var ap = try ArgumentParser.init(allocator, .{
         .name = "test",
-        .config = Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     defer ap.deinit();
 
@@ -3538,7 +3505,7 @@ test "ArgumentParser separator handling" {
 
     var ap = try ArgumentParser.init(allocator, .{
         .name = "test",
-        .config = Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     defer ap.deinit();
 
@@ -3555,7 +3522,7 @@ test "ArgumentParser hasArg and argCount" {
 
     var ap = try ArgumentParser.init(allocator, .{
         .name = "test",
-        .config = Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     defer ap.deinit();
 
@@ -3573,7 +3540,7 @@ test "ArgumentParser addRequired" {
 
     var ap = try ArgumentParser.init(allocator, .{
         .name = "test",
-        .config = Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     defer ap.deinit();
 
@@ -3587,7 +3554,7 @@ test "ArgumentParser addHiddenFlag" {
 
     var ap = try ArgumentParser.init(allocator, .{
         .name = "test",
-        .config = Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     defer ap.deinit();
 
@@ -3601,7 +3568,7 @@ test "ArgumentParser addFalseFlag" {
 
     var ap = try ArgumentParser.init(allocator, .{
         .name = "test",
-        .config = Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     defer ap.deinit();
 
@@ -3619,7 +3586,7 @@ test "ArgumentParser addPositional choices and hidden" {
 
     var ap = try ArgumentParser.init(allocator, .{
         .name = "test",
-        .config = Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     defer ap.deinit();
 
@@ -3652,7 +3619,7 @@ test "ArgumentParser addFileOptionWithExtensions validates extension" {
 
     var ap = try ArgumentParser.init(allocator, .{
         .name = "files",
-        .config = Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     defer ap.deinit();
 
@@ -3705,7 +3672,7 @@ test "ArgumentParser addFileOptionWithExtensions supports must_exist" {
 
     var ap = try ArgumentParser.init(allocator, .{
         .name = "files",
-        .config = Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     defer ap.deinit();
 
@@ -3729,7 +3696,7 @@ test "ArgumentParser addFileNameOption validates safe names" {
 
     var ap = try ArgumentParser.init(allocator, .{
         .name = "files",
-        .config = Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     defer ap.deinit();
 
@@ -3753,7 +3720,7 @@ test "ArgumentParser addFileNameOptionWithExtensions validates extension" {
 
     var ap = try ArgumentParser.init(allocator, .{
         .name = "files",
-        .config = Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     defer ap.deinit();
 
@@ -3799,7 +3766,7 @@ test "ArgumentParser typed validation option helpers" {
 
     var ap = try ArgumentParser.init(allocator, .{
         .name = "typed-inputs",
-        .config = Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     defer ap.deinit();
 
@@ -3918,7 +3885,7 @@ test "ArgumentParser addCharRangeOption" {
 
     var ap = try ArgumentParser.init(allocator, .{
         .name = "char-range-test",
-        .config = Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     defer ap.deinit();
 
@@ -3947,7 +3914,7 @@ test "ArgumentParser addDeprecated" {
 
     var ap = try ArgumentParser.init(allocator, .{
         .name = "test",
-        .config = Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     defer ap.deinit();
 
@@ -3961,7 +3928,7 @@ test "ArgumentParser addAllFlag and addSelectOption" {
 
     var ap = try ArgumentParser.init(allocator, .{
         .name = "cmd",
-        .config = Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     defer ap.deinit();
 
@@ -3988,7 +3955,7 @@ test "ArgumentParser addDecryptionOption decodes base64 input" {
 
     var ap = try ArgumentParser.init(allocator, .{
         .name = "decrypt-test",
-        .config = Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     defer ap.deinit();
 
@@ -4006,7 +3973,7 @@ test "ArgumentParser positional supports decode_mode" {
 
     var ap = try ArgumentParser.init(allocator, .{
         .name = "positional-decrypt-test",
-        .config = Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     defer ap.deinit();
 
@@ -4024,7 +3991,7 @@ test "ArgumentParser addSelectOrAll exclusivity" {
 
     var ap = try ArgumentParser.init(allocator, .{
         .name = "cmd",
-        .config = Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     defer ap.deinit();
 
@@ -4055,7 +4022,7 @@ test "ArgumentParser addSelectOrAllCsv and resolveSelectOrAllStrict" {
 
     var ap = try ArgumentParser.init(allocator, .{
         .name = "cmd",
-        .config = Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     defer ap.deinit();
 
@@ -4105,7 +4072,7 @@ test "ArgumentParser addSelectOrAllCsv and resolveSelectOrAllStrict" {
 test "resolveSelectOrAllWithPromptIO uses parsed values first" {
     const allocator = std.testing.allocator;
 
-    var ap = try ArgumentParser.init(allocator, .{ .name = "cmd", .config = Config.minimal() });
+    var ap = try ArgumentParser.init(allocator, .{ .name = "cmd", .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true } });
     defer ap.deinit();
 
     try ap.addSelectOrAll(.{ .select_choices = &[_][]const u8{ "users", "groups" } });
@@ -4208,7 +4175,7 @@ test "ArgumentParser addIncludeExclude helpers" {
 
     var ap = try ArgumentParser.init(allocator, .{
         .name = "cmd",
-        .config = Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     defer ap.deinit();
 
@@ -4294,7 +4261,7 @@ test "ArgumentParser fromEnvOrDefault" {
 
     var ap = try ArgumentParser.init(allocator, .{
         .name = "test",
-        .config = Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     defer ap.deinit();
 
@@ -4311,7 +4278,7 @@ test "ArgumentParser subcommandCount" {
 
     var ap = try ArgumentParser.init(allocator, .{
         .name = "test",
-        .config = Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     defer ap.deinit();
 
@@ -4332,6 +4299,7 @@ test {
     _ = @import("help.zig");
     _ = @import("completion.zig");
     _ = @import("config.zig");
+    _ = @import("color.zig");
 }
 
 test "ArgumentParser expect strict" {
@@ -4398,7 +4366,7 @@ test "ArgumentParser expect warning" {
 
 test "derive alias for parseInto" {
     const allocator = std.testing.allocator;
-    config.initConfig(Config.minimal());
+    config.initConfig(.{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true });
     defer config.resetConfig();
 
     const TestConfig = struct {
@@ -4416,7 +4384,7 @@ test "derive alias for parseInto" {
 
 test "createParser convenience" {
     const allocator = std.testing.allocator;
-    config.initConfig(Config.minimal());
+    config.initConfig(.{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true });
     defer config.resetConfig();
 
     var ap = try createParser(allocator, "myapp");
@@ -4450,7 +4418,7 @@ test "configure alias" {
 
 test "ArgumentParser conflicts and requirements" {
     const allocator = std.testing.allocator;
-    config.initConfig(Config.testing());
+    config.initConfig(.{ .exit_on_error = false, .silent_errors = true, .use_colors = false });
     defer config.resetConfig();
 
     var ap = try ArgumentParser.init(allocator, .{ .name = "test" });
@@ -4484,7 +4452,7 @@ test "ArgumentParser getAllArgs export" {
 
     var ap = try ArgumentParser.init(allocator, .{
         .name = "export-test",
-        .config = Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     defer ap.deinit();
 
@@ -4511,7 +4479,7 @@ test "ArgumentParser getArgSpec lookup" {
 
     var ap = try ArgumentParser.init(allocator, .{
         .name = "lookup-test",
-        .config = Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     defer ap.deinit();
 
@@ -4539,7 +4507,7 @@ test "ArgumentParser exportSpec returns full snapshot" {
     var ap = try ArgumentParser.init(allocator, .{
         .name = "snapshot-test",
         .version = "1.0.0",
-        .config = Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     defer ap.deinit();
 
@@ -4559,7 +4527,7 @@ test "ArgumentParser count methods" {
 
     var ap = try ArgumentParser.init(allocator, .{
         .name = "count-test",
-        .config = Config.minimal(),
+        .config = .{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true },
     });
     defer ap.deinit();
 
@@ -4575,7 +4543,7 @@ test "ArgumentParser count methods" {
 
 test "ArgumentParser conditional requirements and mutual exclusion" {
     const allocator = std.testing.allocator;
-    config.initConfig(Config.testing());
+    config.initConfig(.{ .exit_on_error = false, .silent_errors = true, .use_colors = false });
     defer config.resetConfig();
 
     var ap = try ArgumentParser.init(allocator, .{ .name = "test" });
@@ -4611,7 +4579,7 @@ test "ArgumentParser conditional requirements and mutual exclusion" {
 
 test "ArgumentParser duration size and range options" {
     const allocator = std.testing.allocator;
-    config.initConfig(Config.testing());
+    config.initConfig(.{ .exit_on_error = false, .silent_errors = true, .use_colors = false });
     defer config.resetConfig();
 
     var ap = try ArgumentParser.init(allocator, .{ .name = "test" });
@@ -4642,7 +4610,7 @@ test "ArgumentParser config auto-resolve and warnings" {
     const allocator = std.testing.allocator;
 
     // Config that has conflicts: permissive + exit_on_error
-    const cfg = Config{
+    const cfg: Config = .{
         .parsing_mode = .permissive,
         .exit_on_error = true,
         .use_colors = true,
@@ -4666,7 +4634,7 @@ test "ArgumentParser config auto-resolve and warnings" {
 
 test "utils.parseBracketedList parses curly braces" {
     const allocator = std.testing.allocator;
-    config.initConfig(Config.minimal());
+    config.initConfig(.{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true });
     defer config.resetConfig();
 
     var result = try utils.parseBracketedList(allocator, "{a,b,c}", ',');
@@ -4718,9 +4686,28 @@ test "utils.detectBracket and stripBrackets" {
     try std.testing.expect(utils.stripBrackets("hello") == null);
 }
 
+test "ArgumentParser addPrefixOption captures the suffix" {
+    const allocator = std.testing.allocator;
+    config.initConfig(.{ .exit_on_error = false, .silent_errors = true, .use_colors = false });
+    defer config.resetConfig();
+
+    var ap = try ArgumentParser.init(allocator, .{ .name = "test" });
+    defer ap.deinit();
+
+    try ap.addPrefixOption("--with-", .{ .name = "with", .dest = "with" });
+    try ap.addPrefixOption("--disable-", .{ .name = "disable", .dest = "disable", .store_value = "false" });
+
+    const argv = [_][]const u8{ "--with-feature-x", "--disable-cache" };
+    var result = try ap.parse(&argv);
+    defer result.deinit();
+
+    try std.testing.expectEqualStrings("feature-x", result.getString("with").?);
+    try std.testing.expectEqualStrings("false", result.getString("disable").?);
+}
+
 test "ArgumentParser addFormatOption" {
     const allocator = std.testing.allocator;
-    config.initConfig(Config.minimal());
+    config.initConfig(.{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true });
     defer config.resetConfig();
 
     var ap = try ArgumentParser.init(allocator, .{ .name = "test" });
@@ -4736,7 +4723,7 @@ test "ArgumentParser addFormatOption" {
 
 test "ArgumentParser addExtensionOption" {
     const allocator = std.testing.allocator;
-    config.initConfig(Config.minimal());
+    config.initConfig(.{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true });
     defer config.resetConfig();
 
     var ap = try ArgumentParser.init(allocator, .{ .name = "test" });
@@ -4752,7 +4739,7 @@ test "ArgumentParser addExtensionOption" {
 
 test "ArgumentParser addBracketedListOption with curly braces" {
     const allocator = std.testing.allocator;
-    config.initConfig(Config.minimal());
+    config.initConfig(.{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true });
     defer config.resetConfig();
 
     var ap = try ArgumentParser.init(allocator, .{ .name = "test" });
@@ -4773,7 +4760,7 @@ test "ArgumentParser addBracketedListOption with curly braces" {
 
 test "ArgumentParser addBracketedListOption with square brackets" {
     const allocator = std.testing.allocator;
-    config.initConfig(Config.minimal());
+    config.initConfig(.{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true });
     defer config.resetConfig();
 
     var ap = try ArgumentParser.init(allocator, .{ .name = "test" });
@@ -4791,7 +4778,7 @@ test "ArgumentParser addBracketedListOption with square brackets" {
 
 test "ArgumentParser addAppend stores as array" {
     const allocator = std.testing.allocator;
-    config.initConfig(Config.minimal());
+    config.initConfig(.{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true });
     defer config.resetConfig();
 
     var ap = try ArgumentParser.init(allocator, .{ .name = "test" });
@@ -4810,7 +4797,7 @@ test "ArgumentParser addAppend stores as array" {
 
 test "ArgumentParser parseOr returns default on error" {
     const allocator = std.testing.allocator;
-    config.initConfig(Config.minimal());
+    config.initConfig(.{ .use_colors = false, .show_defaults = false, .show_env_vars = false, .exit_on_error = false, .silent_errors = true });
     defer config.resetConfig();
 
     var ap = try ArgumentParser.init(allocator, .{ .name = "test" });
