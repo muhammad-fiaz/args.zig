@@ -16,8 +16,7 @@ pub fn main(init: std.process.Init) !void {
 
     try parser.addFlag("verbose", .{ .short = 'v', .help = "Enable verbose output" });
 
-    // Note: addPrefixOption is a placeholder that registers a flag.
-    // Prefix matching (--with-*, --enable-*) is handled at parse time.
+    // Prefix options capture the suffix: --with-<feature> stores "<feature>".
     try parser.addPrefixOption("--with-", .{
         .name = "with",
         .help = "Enable features matching --with-<feature> pattern",
@@ -42,10 +41,14 @@ pub fn main(init: std.process.Init) !void {
         std.debug.print("Verbose mode enabled\n", .{});
     }
 
-    if (result.contains("with")) {
+    if (result.getString("with")) |feature| {
+        std.debug.print("With feature activated: {s}\n", .{feature});
+    } else if (result.getBool("with") orelse false) {
         std.debug.print("With feature activated\n", .{});
     }
-    if (result.contains("enable")) {
+    if (result.getString("enable")) |component| {
+        std.debug.print("Enable component activated: {s}\n", .{component});
+    } else if (result.getBool("enable") orelse false) {
         std.debug.print("Enable component activated\n", .{});
     }
 }

@@ -20,14 +20,6 @@ pub const Token = struct {
     raw: []const u8,
     name: ?[]const u8 = null,
     inline_value: ?[]const u8 = null,
-    position: usize = 0,
-
-    pub fn isOption(self: *const Token) bool {
-        return self.token_type == .long_option or
-            self.token_type == .short_option or
-            self.token_type == .short_cluster or
-            self.token_type == .option_with_value;
-    }
 };
 
 /// Tokenizes command-line arguments into a stream of tokens.
@@ -67,30 +59,28 @@ pub const Tokenizer = struct {
                     .token_type = .short_option,
                     .raw = c[cur_idx .. cur_idx + 1],
                     .name = c[cur_idx .. cur_idx + 1],
-                    .position = self.index - 1,
                 };
             }
         }
 
         if (self.index >= self.args.len) {
-            return .{ .token_type = .end, .raw = "", .position = self.index };
+            return .{ .token_type = .end, .raw = "" };
         }
 
         const arg = self.args[self.index];
-        const position = self.index;
         self.index += 1;
 
         if (self.past_separator) {
-            return .{ .token_type = .value, .raw = arg, .position = position };
+            return .{ .token_type = .value, .raw = arg };
         }
 
         if (!self.options.allow_interspersed and self.seen_positional) {
-            return .{ .token_type = .value, .raw = arg, .position = position };
+            return .{ .token_type = .value, .raw = arg };
         }
 
         if (utils.eql(arg, "--")) {
             self.past_separator = true;
-            return .{ .token_type = .separator, .raw = arg, .position = position };
+            return .{ .token_type = .separator, .raw = arg };
         }
 
         if (arg.len > 2 and utils.startsWith(arg, "--")) {
@@ -102,7 +92,6 @@ pub const Tokenizer = struct {
                         .raw = arg,
                         .name = content[0..eq_pos],
                         .inline_value = content[eq_pos + 1 ..],
-                        .position = position,
                     };
                 }
             }
@@ -110,7 +99,6 @@ pub const Tokenizer = struct {
                 .token_type = .long_option,
                 .raw = arg,
                 .name = content,
-                .position = position,
             };
         }
 
@@ -124,7 +112,6 @@ pub const Tokenizer = struct {
                             .raw = arg,
                             .name = content[0..1],
                             .inline_value = content[2..],
-                            .position = position,
                         };
                     }
                 }
@@ -134,7 +121,6 @@ pub const Tokenizer = struct {
                     .token_type = .short_option,
                     .raw = arg,
                     .name = content,
-                    .position = position,
                 };
             }
 
@@ -145,16 +131,15 @@ pub const Tokenizer = struct {
                     .token_type = .short_option,
                     .raw = content[0..1],
                     .name = content[0..1],
-                    .position = position,
                 };
             }
 
             self.seen_positional = true;
-            return .{ .token_type = .value, .raw = arg, .position = position };
+            return .{ .token_type = .value, .raw = arg };
         }
 
         self.seen_positional = true;
-        return .{ .token_type = .value, .raw = arg, .position = position };
+        return .{ .token_type = .value, .raw = arg };
     }
 
     pub fn peek(self: *Tokenizer) Token {

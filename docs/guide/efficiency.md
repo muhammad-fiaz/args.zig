@@ -20,7 +20,7 @@ The library uses a custom `utils.zig` module that provides highly optimized stri
 To ensure correctness and maintainability, all common functionality is consolidated into a single `utils.zig` module. This module is reused across all parts of the library:
 
 - **Core Parsing:** Unified integer and float parsing with safe fallback logic.
-- **ANSI Colors:** High-performance ANSI escape code generation for beautiful terminal output without the overhead of complex formatting libraries.
+- **ANSI Colors:** Styling is produced by the internal tint engine (`tint.zig`), which builds SGR sequences as plain values without hidden state or allocations.
 - **Suggestion Engine:** An optimized Levenshtein distance implementation for providing helpful "Did you mean?" suggestions when a user makes a typo in an argument name.
 - **Memory Helpers:** Shared helpers for common memory patterns like string duplication and list management.
 
@@ -44,12 +44,12 @@ The benchmark suite in `bench/benchmark.zig` is organized by categories and now 
 
 ## Validation & Correctness
 
-Every utility function in the library is backed by comprehensive unit tests. We maintain a **100% pass rate** across over 100 tests covering:
+Every utility function in the library is backed by comprehensive unit tests. We maintain a **100% pass rate** across 250+ tests covering:
 
 - Single and clustered flags
 - Inline and multi-value options
 - Positional and variadic arguments
-- Shell completion logic for 4 different shells
+- Shell completion logic for 5 different shells
 - Internal string and math utilities
 
 By centralizing these functions into `utils.zig`, we ensure that an optimization in one part of the library benefits the entire project.

@@ -44,140 +44,33 @@ pub inline fn dupe(allocator: std.mem.Allocator, s: []const u8) ![]const u8 {
     return allocator.dupe(u8, s);
 }
 
-/// Join strings with separator — delegates directly to std.mem.join.
-pub fn join(allocator: std.mem.Allocator, strings: []const []const u8, separator: []const u8) ![]const u8 {
-    if (strings.len == 0) return "";
-    return std.mem.join(allocator, separator, strings);
-}
-
-pub const Color = struct {
-    pub const reset = "\x1b[0m";
-    pub const bold = "\x1b[1m";
-    pub const dim = "\x1b[2m";
-    pub const italic = "\x1b[3m";
-    pub const underline = "\x1b[4m";
-
-    // Foreground colors
-    pub const black = "\x1b[30m";
-    pub const red = "\x1b[31m";
-    pub const green = "\x1b[32m";
-    pub const yellow = "\x1b[33m";
-    pub const blue = "\x1b[34m";
-    pub const magenta = "\x1b[35m";
-    pub const cyan = "\x1b[36m";
-    pub const white = "\x1b[37m";
-
-    // Bright foreground colors
-    pub const bright_black = "\x1b[90m";
-    pub const bright_red = "\x1b[91m";
-    pub const bright_green = "\x1b[92m";
-    pub const bright_yellow = "\x1b[93m";
-    pub const bright_blue = "\x1b[94m";
-    pub const bright_magenta = "\x1b[95m";
-    pub const bright_cyan = "\x1b[96m";
-    pub const bright_white = "\x1b[97m";
-
-    /// Get color or empty string based on whether colors are enabled.
-    pub inline fn get(code: []const u8, enabled: bool) []const u8 {
-        return if (enabled) code else "";
-    }
+/// Color theme selection for help output and diagnostics. The actual styling
+/// is produced by the internal tint-backed color engine.
+pub const ColorTheme = enum {
+    /// Standard ANSI colors (default).
+    standard,
+    /// Bright ANSI colors.
+    bright,
+    /// No escape sequences at all.
+    none,
 };
-
-pub const ColorTheme = struct {
-    reset: []const u8,
-    bold: []const u8,
-    dim: []const u8,
-    header: []const u8,
-    section: []const u8,
-    option: []const u8,
-    argument: []const u8,
-    meta: []const u8,
-    warning: []const u8,
-    error_color: []const u8,
-    accent: []const u8,
-
-    pub fn standard() ColorTheme {
-        return .{
-            .reset = Color.reset,
-            .bold = Color.bold,
-            .dim = Color.dim,
-            .header = Color.yellow,
-            .section = Color.yellow,
-            .option = Color.green,
-            .argument = Color.cyan,
-            .meta = Color.dim,
-            .warning = Color.yellow,
-            .error_color = Color.red,
-            .accent = Color.cyan,
-        };
-    }
-
-    pub fn bright() ColorTheme {
-        return .{
-            .reset = Color.reset,
-            .bold = Color.bold,
-            .dim = Color.dim,
-            .header = Color.bright_yellow,
-            .section = Color.bright_yellow,
-            .option = Color.bright_green,
-            .argument = Color.bright_cyan,
-            .meta = Color.dim,
-            .warning = Color.bright_yellow,
-            .error_color = Color.bright_red,
-            .accent = Color.bright_cyan,
-        };
-    }
-
-    pub fn none() ColorTheme {
-        return .{
-            .reset = "",
-            .bold = "",
-            .dim = "",
-            .header = "",
-            .section = "",
-            .option = "",
-            .argument = "",
-            .meta = "",
-            .warning = "",
-            .error_color = "",
-            .accent = "",
-        };
-    }
-};
-
-pub fn resolveTheme(use_colors: bool, theme: ?ColorTheme) ColorTheme {
-    if (!use_colors) return ColorTheme.none();
-    return theme orelse ColorTheme.standard();
-}
 
 /// Parse integer with error handling.
 pub inline fn parseInt(comptime T: type, s: []const u8) ?T {
     return std.fmt.parseInt(T, s, 10) catch null;
 }
 
-/// Parse unsigned integer with error handling.
-pub inline fn parseUint(comptime T: type, s: []const u8) ?T {
-    return std.fmt.parseInt(T, s, 10) catch null;
-}
+/// Parse unsigned integer with error handling (same as `parseInt`).
+pub const parseUint = parseInt;
 
 /// Parse float with error handling.
 pub inline fn parseFloat(s: []const u8) ?f64 {
     return std.fmt.parseFloat(f64, s) catch null;
 }
 
-/// Create a writer that appends to an allocated buffer.
-pub inline fn stringWriter(allocator: std.mem.Allocator) std.Io.Writer.Allocating {
-    return .init(allocator);
-}
-
 /// Calculate padding for alignment.
 pub inline fn calcPadding(current_len: usize, target_len: usize) usize {
     return if (current_len < target_len) target_len - current_len else 2;
-}
-
-/// Write N spaces to a writer.
-pub inline fn writeSpaces(writer: anytype, count: usize) !void {
-    try writer.splatByteAll(' ', count);
 }
 
 /// Parse common boolean string representations.
@@ -295,66 +188,6 @@ pub inline fn inRange(comptime T: type, value: T, min: ?T, max: ?T) bool {
 /// Check if string contains substring.
 pub inline fn contains(haystack: []const u8, needle: []const u8) bool {
     return indexOfStr(haystack, needle) != null;
-}
-
-/// Wrap text to specified width.
-/// Returns a list of lines allocated with the allocator.
-pub fn wrapText(allocator: std.mem.Allocator, text: []const u8, max_width: usize, initial_indent: usize, subsequent_indent: usize) !std.ArrayList([]const u8) {
-    var lines: std.ArrayList([]const u8) = .empty;
-    errdefer {
-        for (lines.items) |line| allocator.free(line);
-        lines.deinit(allocator);
-    }
-
-    var iter = std.mem.splitScalar(u8, text, ' ');
-    var current_line: std.ArrayList(u8) = .empty;
-    defer current_line.deinit(allocator);
-
-    // Add initial indentation
-    try current_line.appendNTimes(allocator, ' ', initial_indent);
-
-    var first_word = true;
-    var current_width = initial_indent;
-
-    while (iter.next()) |word| {
-        if (word.len == 0) continue;
-
-        if (first_word) {
-            try current_line.appendSlice(allocator, word);
-            current_width += word.len;
-            first_word = false;
-        } else {
-            if (current_width + 1 + word.len > max_width) {
-                // Push current line
-                try lines.append(allocator, try current_line.toOwnedSlice(allocator));
-
-                // Start new line
-                try current_line.appendNTimes(allocator, ' ', subsequent_indent);
-                try current_line.appendSlice(allocator, word);
-                current_width = subsequent_indent + word.len;
-            } else {
-                try current_line.append(allocator, ' ');
-                try current_line.appendSlice(allocator, word);
-                current_width += 1 + word.len;
-            }
-        }
-    }
-
-    if (current_line.items.len > 0) {
-        try lines.append(allocator, try current_line.toOwnedSlice(allocator));
-    }
-
-    return lines;
-}
-
-/// Convert snake_case to kebab-case.
-/// Caller owns the returned string memory.
-pub fn toKebabCase(allocator: std.mem.Allocator, s: []const u8) ![]const u8 {
-    const result = try allocator.dupe(u8, s);
-    for (result) |*c| {
-        if (c.* == '_') c.* = '-';
-    }
-    return result;
 }
 
 /// Result of parsing a bracket-delimited list.
@@ -493,19 +326,6 @@ test "inRange" {
     try std.testing.expect(inRange(i32, 5, 0, 10));
     try std.testing.expect(!inRange(i32, 15, 0, 10));
     try std.testing.expect(inRange(i32, 5, null, null));
-}
-
-test "Color.get" {
-    try std.testing.expectEqualStrings("\x1b[31m", Color.get(Color.red, true));
-    try std.testing.expectEqualStrings("", Color.get(Color.red, false));
-}
-
-test "resolveTheme" {
-    const std_theme = resolveTheme(true, null);
-    try std.testing.expectEqualStrings(Color.yellow, std_theme.header);
-
-    const none = resolveTheme(false, null);
-    try std.testing.expectEqualStrings("", none.option);
 }
 
 test "calcPadding" {

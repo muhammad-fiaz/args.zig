@@ -3,6 +3,7 @@
 const std = @import("std");
 const schema = @import("schema.zig");
 const config = @import("config.zig");
+const color = @import("color.zig");
 const utils = @import("utils.zig");
 const constants = @import("constants.zig");
 
@@ -21,13 +22,13 @@ pub fn generateHelpWithConfig(allocator: std.mem.Allocator, spec: CommandSpec, u
     errdefer aw.deinit();
     const writer = &aw.writer;
 
-    const theme = utils.resolveTheme(use_colors, cfg.colors);
+    const theme = color.resolve(use_colors, cfg.colors);
     const reset = theme.reset;
-    const bold = theme.bold;
-    const dim = theme.dim;
-    const header = theme.header;
-    const option = theme.option;
-    const argument = theme.argument;
+    const bold = theme.bold.slice();
+    const dim = theme.dim.slice();
+    const header = theme.header.slice();
+    const option = theme.option.slice();
+    const argument = theme.argument.slice();
     const display_name = cfg.program_name orelse spec.name;
 
     if (spec.description) |desc| {
@@ -168,11 +169,11 @@ pub fn generateHelpWithConfig(allocator: std.mem.Allocator, spec: CommandSpec, u
     return aw.toOwnedSlice();
 }
 
-fn printOption(writer: anytype, arg: ArgSpec, cfg: config.Config, theme: utils.ColorTheme) !void {
+fn printOption(writer: anytype, arg: ArgSpec, cfg: config.Config, theme: color.Theme) !void {
     const reset = theme.reset;
-    const option = theme.option;
-    const dim = theme.meta;
-    const header = theme.section;
+    const option = theme.option.slice();
+    const dim = theme.meta.slice();
+    const header = theme.section.slice();
 
     try writer.writeAll("    ");
     if (arg.short) |s| {
@@ -296,7 +297,7 @@ pub fn generateVersion(spec: CommandSpec) []const u8 {
 
 test "generateHelp basic" {
     const allocator = std.testing.allocator;
-    config.initConfig(config.Config.default());
+    config.initConfig(.{});
     defer config.resetConfig();
 
     const spec = CommandSpec{
@@ -318,7 +319,7 @@ test "generateHelp basic" {
 
 test "generateUsage" {
     const allocator = std.testing.allocator;
-    config.initConfig(config.Config.default());
+    config.initConfig(.{});
     defer config.resetConfig();
 
     const spec = CommandSpec{
@@ -349,7 +350,7 @@ test "generateHelp uses program_name and app_author from config" {
         .args = &[_]ArgSpec{.{ .name = "verbose", .long = "verbose", .action = .store_true }},
     };
 
-    const cfg = config.Config{
+    const cfg: config.Config = .{
         .program_name = "my-cli",
         .app_author = "Args Maintainers",
     };
@@ -374,7 +375,7 @@ test "printOption honors help_indent and line width wrapping" {
         }},
     };
 
-    const cfg = config.Config{
+    const cfg: config.Config = .{
         .help_indent = 12,
         .help_line_width = 40,
     };

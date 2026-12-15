@@ -691,6 +691,8 @@ pub fn addCounter(self: *ArgumentParser, name: []const u8, options: struct {
     short: ?u8 = null,
     help: ?[]const u8 = null,
     dest: ?[]const u8 = null,
+    hidden: bool = false,
+    aliases: []const []const u8 = &.{},
 }) !void
 ```
 

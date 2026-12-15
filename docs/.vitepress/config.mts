@@ -219,7 +219,7 @@ gtag('config', '${GA_ID}');`,
           "priceCurrency": "USD"
         },
         "downloadUrl": "https://github.com/muhammad-fiaz/args.zig",
-        "softwareVersion": "0.0.9",
+        "softwareVersion": "0.1.0",
         "license": "https://opensource.org/licenses/MIT"
       });
     } else {

@@ -10,7 +10,7 @@ By participating in this project, you agree to maintain a respectful and inclusi
 
 ### Prerequisites
 
-- Zig 0.16.0 or later
+- Zig 0.17.0 or later
 - Git
 - Node.js 18+ (for documentation)
 
@@ -52,27 +52,27 @@ zig build test --summary all
 ### Running Examples
 
 ```bash
-# Run basic example
-zig build run-basic
+# Run basic example (examples are opt-in)
+zig build -Dbuild-examples=true run-basic
 
 # Run advanced example
-zig build run-advanced
+zig build -Dbuild-examples=true run-advanced
 ```
 
 ### Running Benchmarks
 
 ```bash
-zig build bench
+zig build -Dbuild-benchmarks=true bench
 ```
 
 ### Code Formatting
 
 ```bash
 # Check formatting
-zig build fmt-check
+zig fmt --check src/ examples/ bench/ args-project-starter/src/
 
 # Auto-format
-zig build fmt
+zig fmt src/ examples/ bench/ args-project-starter/src/
 ```
 
 ## Submitting Changes

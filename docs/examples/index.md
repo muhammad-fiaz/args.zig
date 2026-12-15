@@ -221,7 +221,7 @@ server --secret "cli-secret" --port 9000
 Run it with:
 
 ```bash
-zig build run-config_modes
+zig build -Dbuild-examples=true run-config_modes
 ```
 
 ## Negated Flags Example
@@ -234,7 +234,7 @@ zig build run-config_modes
 Run it with:
 
 ```bash
-zig build run-negated_flags
+zig build -Dbuild-examples=true run-negated_flags
 ```
 
 ## Positional Validation Example
@@ -248,7 +248,7 @@ zig build run-negated_flags
 Run it with:
 
 ```bash
-zig build run-positional_validation
+zig build -Dbuild-examples=true run-positional_validation
 ```
 
 ## Select/All Example
@@ -263,7 +263,7 @@ zig build run-positional_validation
 Run it with:
 
 ```bash
-zig build run-select_all
+zig build -Dbuild-examples=true run-select_all
 ```
 
 ## Question Flow Example
@@ -277,7 +277,7 @@ zig build run-select_all
 Run it with:
 
 ```bash
-zig build run-question_flow
+zig build -Dbuild-examples=true run-question_flow
 ```
 
 ## Include/Exclude Example
@@ -290,7 +290,7 @@ zig build run-question_flow
 Run it with:
 
 ```bash
-zig build run-include_exclude
+zig build -Dbuild-examples=true run-include_exclude
 ```
 
 ## Include/Exclude Strict Example
@@ -305,7 +305,7 @@ zig build run-include_exclude
 Run it with:
 
 ```bash
-zig build run-include_exclude_strict
+zig build -Dbuild-examples=true run-include_exclude_strict
 ```
 
 ## File Support Example
@@ -319,7 +319,7 @@ zig build run-include_exclude_strict
 Run it with:
 
 ```bash
-zig build run-file_support
+zig build -Dbuild-examples=true run-file_support
 ```
 
 ## Data Input Validation Example
@@ -352,13 +352,13 @@ This example also shows how to read validated values after parse:
 Run it with:
 
 ```bash
-zig build run-data_input_validation
+zig build -Dbuild-examples=true run-data_input_validation
 ```
 
 Try a direct invocation shape:
 
 ```bash
-zig build run-data_input_validation -- \
+zig build -Dbuild-examples=true run-data_input_validation -- \
     --email ops@example.com \
     --endpoint https://api.example.com/v1/tasks \
     --host-v6 2001:db8::1 \
@@ -380,7 +380,7 @@ zig build run-data_input_validation -- \
 Run it with:
 
 ```bash
-zig build run-network_endpoints
+zig build -Dbuild-examples=true run-network_endpoints
 ```
 
 ## Error Handling Example
@@ -395,7 +395,7 @@ zig build run-network_endpoints
 Run it with:
 
 ```bash
-zig build run-error_handling
+zig build -Dbuild-examples=true run-error_handling
 ```
 
 ## Subcommand Suggestions Example
@@ -405,7 +405,7 @@ zig build run-error_handling
 Run it with:
 
 ```bash
-zig build run-subcommand_suggestions
+zig build -Dbuild-examples=true run-subcommand_suggestions
 ```
 
 ## Decryption Options Example
@@ -418,7 +418,7 @@ zig build run-subcommand_suggestions
 Run it with:
 
 ```bash
-zig build run-decryption_options
+zig build -Dbuild-examples=true run-decryption_options
 ```
 
 ## Counters and Choices Example
@@ -748,11 +748,11 @@ pub fn main(init: std.process.Init) !void {
 **Usage:**
 ```bash
 # All of these work the same way:
-zig build run-bool_options -- --enabled TRUE --debug false
-zig build run-bool_options -- -e True -d No
-zig build run-bool_options -- --enabled yes --debug OFF
-zig build run-bool_options -- --enabled 1 --debug 0
-zig build run-bool_options -- -f        # flag is store_true — no value needed
+zig build -Dbuild-examples=true run-bool_options -- --enabled TRUE --debug false
+zig build -Dbuild-examples=true run-bool_options -- -e True -d No
+zig build -Dbuild-examples=true run-bool_options -- --enabled yes --debug OFF
+zig build -Dbuild-examples=true run-bool_options -- --enabled 1 --debug 0
+zig build -Dbuild-examples=true run-bool_options -- -f        # flag is store_true — no value needed
 ```
 
 ## Hex Decode Option Example
@@ -911,7 +911,7 @@ pub fn main(init: std.process.Init) !void {
         .name = "env-demo",
         .version = "1.0.0",
         .description = "Demonstrates environment variable configuration",
-        .config = args.Config{ .env_prefix = "MYAPP" },
+        .config = .{ .env_prefix = "MYAPP" },
     });
     defer parser.deinit();
 
@@ -1012,7 +1012,7 @@ const args = @import("args");
 pub fn main() !void {
     const allocator = std.heap.page_allocator;
 
-    const cfg = args.Config{
+    const cfg: args.Config = .{
         .parsing_mode = .permissive,
         .exit_on_error = true,
         .use_colors = true,
@@ -1105,7 +1105,7 @@ pub fn main(init: std.process.Init) !void {
 
 **Usage:**
 ```bash
-zig build run-bracketed_list -- --tags {a,b,c} --files {x,y}
+zig build -Dbuild-examples=true run-bracketed_list -- --tags {a,b,c} --files {x,y}
 ```
 
 ## Format Option Example
@@ -1138,7 +1138,7 @@ pub fn main(init: std.process.Init) !void {
 
 **Usage:**
 ```bash
-zig build run-format_option -- --input-format yaml --output-ext .yaml
+zig build -Dbuild-examples=true run-format_option -- --input-format yaml --output-ext .yaml
 ```
 
 ## Fallback Parse Example
@@ -1178,7 +1178,7 @@ pub fn main(init: std.process.Init) !void {
 
 **Usage:**
 ```bash
-zig build run-fallback_parse -- -v -ddd
+zig build -Dbuild-examples=true run-fallback_parse -- -v -ddd
 ```
 
 ## Append Option Example
@@ -1212,7 +1212,7 @@ pub fn main(init: std.process.Init) !void {
 
 **Usage:**
 ```bash
-zig build run-append_option -- -I src -I include -I lib -o result
+zig build -Dbuild-examples=true run-append_option -- -I src -I include -I lib -o result
 ```
 
 ## Multi-Value (n-args) Example
@@ -1247,7 +1247,7 @@ pub fn main(init: std.process.Init) !void {
 
 **Usage:**
 ```bash
-zig build run-multi_value -- --source a.txt b.txt c.txt ./output
+zig build -Dbuild-examples=true run-multi_value -- --source a.txt b.txt c.txt ./output
 ```
 
 ## Export / Introspection Example
@@ -1350,67 +1350,67 @@ Build and run examples with:
 zig build -Dbuild-examples=true
 
 # Run basic example
-zig build run-basic
+zig build -Dbuild-examples=true run-basic
 
 # Run bool options example
-zig build run-bool_options
+zig build -Dbuild-examples=true run-bool_options
 
 # Run advanced example
-zig build run-advanced
+zig build -Dbuild-examples=true run-advanced
 
 # Run export/introspection example
-zig build run-export_args
+zig build -Dbuild-examples=true run-export_args
 
 # Run conflict demo example
-zig build run-conflict_demo
+zig build -Dbuild-examples=true run-conflict_demo
 
 # Run config warnings example
-zig build run-config_warnings
+zig build -Dbuild-examples=true run-config_warnings
 
 # Run duration and size example
-zig build run-duration_size
+zig build -Dbuild-examples=true run-duration_size
 
 # Run typed numeric options
-zig build run-int_float_options
+zig build -Dbuild-examples=true run-int_float_options
 
 # Run hex decode example
-zig build run-hex_option
+zig build -Dbuild-examples=true run-hex_option
 
 # Run log level example
-zig build run-log_level
+zig build -Dbuild-examples=true run-log_level
 
 # Run advanced struct/parseInto example
-zig build run-advanced_struct
+zig build -Dbuild-examples=true run-advanced_struct
 
 # Run env var config example
-zig build run-env_var_config
+zig build -Dbuild-examples=true run-env_var_config
 
 # Run list option example
-zig build run-list_option
+zig build -Dbuild-examples=true run-list_option
 
 # Run validation demo example
-zig build run-validation_demo
+zig build -Dbuild-examples=true run-validation_demo
 
 # Run prefix option example
-zig build run-prefix_option
+zig build -Dbuild-examples=true run-prefix_option
 
 # Run secret option example
-zig build run-secret_option
+zig build -Dbuild-examples=true run-secret_option
 
 # Run range validation example
-zig build run-range_validation
+zig build -Dbuild-examples=true run-range_validation
 
 # Run env option example
-zig build run-env_option
+zig build -Dbuild-examples=true run-env_option
 
 # Run result accessors example
-zig build run-result_accessors
+zig build -Dbuild-examples=true run-result_accessors
 
 # Run schema builder example
-zig build run-schema_builder
+zig build -Dbuild-examples=true run-schema_builder
 
 # Run quick parse example
-zig build run-quick_parse
+zig build -Dbuild-examples=true run-quick_parse
 ```
 
 ## Prefix Option Example
@@ -1431,8 +1431,7 @@ pub fn main(init: std.process.Init) !void {
 
     try parser.addFlag("verbose", .{ .short = 'v', .help = "Enable verbose output" });
 
-    // Prefix matching is handled at parse time.
-    // This registers a placeholder enabling the prefix-handling path.
+    // Prefix options capture the suffix: --with-<feature> stores "<feature>".
     try parser.addPrefixOption("--with-", .{
         .name = "with",
         .help = "Enable features matching --with-<feature> pattern",
@@ -1444,13 +1443,15 @@ pub fn main(init: std.process.Init) !void {
     if (result.getBool("verbose") orelse false) {
         std.debug.print("Verbose mode enabled\n", .{});
     }
-    if (result.contains("with")) {
+    if (result.getString("with")) |feature| {
+        std.debug.print("With feature activated: {s}\n", .{feature});
+    } else if (result.getBool("with") orelse false) {
         std.debug.print("With feature activated\n", .{});
     }
 }
 ```
 
-**Run it with:** `zig build run-prefix_option`
+**Run it with:** `zig build -Dbuild-examples=true run-prefix_option`
 
 ## Secret Option Example
 
@@ -1484,7 +1485,7 @@ pub fn main(init: std.process.Init) !void {
 }
 ```
 
-**Run it with:** `zig build run-secret_option`
+**Run it with:** `zig build -Dbuild-examples=true run-secret_option`
 
 ## Range Validation Example
 
@@ -1526,7 +1527,7 @@ pub fn main(init: std.process.Init) !void {
 }
 ```
 
-**Run it with:** `zig build run-range_validation`
+**Run it with:** `zig build -Dbuild-examples=true run-range_validation`
 
 ## Environment Option Example
 
@@ -1562,7 +1563,7 @@ pub fn main(init: std.process.Init) !void {
 }
 ```
 
-**Run it with:** `zig build run-env_option`
+**Run it with:** `zig build -Dbuild-examples=true run-env_option`
 
 ## Result Accessors Example
 
@@ -1617,7 +1618,7 @@ pub fn main(init: std.process.Init) !void {
 }
 ```
 
-**Run it with:** `zig build run-result_accessors`
+**Run it with:** `zig build -Dbuild-examples=true run-result_accessors`
 
 ## Schema Builder Example
 
@@ -1651,7 +1652,7 @@ pub fn main(init: std.process.Init) !void {
 }
 ```
 
-**Run it with:** `zig build run-schema_builder`
+**Run it with:** `zig build -Dbuild-examples=true run-schema_builder`
 
 ## Quick Parse Example
 
@@ -1697,5 +1698,5 @@ pub fn main(init: std.process.Init) !void {
 }
 ```
 
-**Run it with:** `zig build run-quick_parse`
+**Run it with:** `zig build -Dbuild-examples=true run-quick_parse`
 ```
