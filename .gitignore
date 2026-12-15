@@ -24,7 +24,6 @@ bun.lockb
 
 # IDE
 .idea/
-.vscode/
 *.swp
 *.swo
 *~
@@ -47,7 +46,6 @@ benchmark-results.md
 *.log
 
 # Environment files
-.env
-.env.local
 .env.*.local
 zig-pkg
+config.bat
