@@ -14,14 +14,12 @@
 <a href="https://github.com/muhammad-fiaz/args.zig/actions/workflows/github-code-scanning/codeql"><img src="https://github.com/muhammad-fiaz/args.zig/actions/workflows/github-code-scanning/codeql/badge.svg" alt="CodeQL"></a>
 <a href="https://github.com/muhammad-fiaz/args.zig/actions/workflows/release.yml"><img src="https://github.com/muhammad-fiaz/args.zig/actions/workflows/release.yml/badge.svg" alt="Release"></a>
 <a href="https://github.com/muhammad-fiaz/args.zig/releases/latest"><img src="https://img.shields.io/github/v/release/muhammad-fiaz/args.zig?label=Latest%20Release&style=flat-square" alt="Latest Release"></a>
-<a href="https://pay.muhammadfiaz.com"><img src="https://img.shields.io/badge/Sponsor-pay.muhammadfiaz.com-ff69b4?style=flat&logo=heart" alt="Sponsor"></a>
-<a href="https://github.com/sponsors/muhammad-fiaz"><img src="https://img.shields.io/badge/Sponsor-💖-pink?style=social&logo=github" alt="GitHub Sponsors"></a>
 <a href="https://hits.sh/muhammad-fiaz/args.zig/"><img src="https://hits.sh/muhammad-fiaz/args.zig.svg?label=Visitors&extraCount=0&color=green" alt="Repo Visitors"></a>
+<a href="https://github.com/sponsors/muhammad-fiaz"><img src="https://img.shields.io/badge/GitHub%20Sponsors-Sponsor-181717?logo=github" alt="GitHub Sponsors"></a>
 
 <p><em>A fast, powerful, and developer-friendly command-line argument parsing library for Zig.</em></p>
 
 [**Documentation**](https://muhammad-fiaz.github.io/args.zig/) | [**API Reference**](https://muhammad-fiaz.github.io/args.zig/api/) | [**Quick Start**](#release-installation-recommended) | [**Contributing**](CONTRIBUTING.md)
-
 
 </div>
 
@@ -30,8 +28,7 @@
 A production-grade, high-performance command-line argument parsing library for Zig, inspired by Python's argparse with a clean, intuitive, and developer-friendly API.
 
 > [!TIP]
-> If you build with httpx.zig, make sure to give it a ⭐ star.
-
+> If you build with httpx.zig, make sure to give it a star.
 
 **Related Zig projects:**
 
@@ -55,7 +52,6 @@ A production-grade, high-performance command-line argument parsing library for Z
 - For **CUDA/GPU computing** support, check out **[cuda.zig](https://github.com/muhammad-fiaz/cuda.zig)**.
 - For **Sqlite** support, check out **[sqlite.zig](https://github.com/muhammad-fiaz/sqlite.zig)**.
 - For **Simplified Build.zig** support, check out **[build.zig](https://github.com/muhammad-fiaz/buildx.zig)**.
-
 
 ## Features
 
@@ -98,12 +94,11 @@ A production-grade, high-performance command-line argument parsing library for Z
 - [**Fallback Parse API**](https://muhammad-fiaz.github.io/args.zig/api/parser#parseor) - `parseOr()` / `parseProcessOr()` with optional error callback for graceful error recovery
 - [**Well Tested**](CONTRIBUTING.md#running-tests) - Extensive test coverage (250+ tests)
 
-
 ### Release Installation (Recommended)
 
 Requires Zig 0.17.0 or newer.
 
-**v0.1.0 — Latest:**
+**v0.1.0 - Latest:**
 
 ```bash
 zig fetch --save https://github.com/muhammad-fiaz/args.zig/archive/refs/tags/0.1.0.tar.gz
@@ -123,8 +118,8 @@ Then add it to your `build.zig`:
 
 ```zig
 const args_dep = b.dependency("args", .{
-    .target = target,
-    .optimize = optimize,
+ .target = target,
+ .optimize = optimize,
 });
 
 exe.root_module.addImport("args", args_dep.module("args"));
@@ -139,44 +134,44 @@ const std = @import("std");
 const args = @import("args");
 
 pub fn main(init: std.process.Init) !void {
-    const allocator = init.arena.allocator();
+ const allocator = init.arena.allocator();
 
-    // Create argument parser
-    var parser = try args.ArgumentParser.init(allocator, .{
-        .name = "myapp",
-        .version = "1.0.0",
-        .description = "A sample application built with args.zig",
-    });
-    defer parser.deinit();
+ // Create argument parser
+ var parser = try args.ArgumentParser.init(allocator, .{
+ .name = "myapp",
+ .version = "1.0.0",
+ .description = "A sample application built with args.zig",
+ });
+ defer parser.deinit();
 
-    // Add arguments
-    try parser.addFlag("verbose", .{
-        .short = 'v',
-        .help = "Enable verbose output",
-    });
+ // Add arguments
+ try parser.addFlag("verbose", .{
+ .short = 'v',
+ .help = "Enable verbose output",
+ });
 
-    try parser.addOption("output", .{
-        .short = 'o',
-        .help = "Output file path",
-        .default = "output.txt",
-    });
+ try parser.addOption("output", .{
+ .short = 'o',
+ .help = "Output file path",
+ .default = "output.txt",
+ });
 
-    try parser.addPositional("input", .{
-        .help = "Input file to process",
-    });
+ try parser.addPositional("input", .{
+ .help = "Input file to process",
+ });
 
-    // Parse command-line arguments from the process init context
-    var result = try parser.parseProcess(init);
-    defer result.deinit();
+ // Parse command-line arguments from the process init context
+ var result = try parser.parseProcess(init);
+ defer result.deinit();
 
-    // Use parsed values
-    const verbose = result.getBool("verbose") orelse false;
-    const output = result.getString("output") orelse "output.txt";
-    const input = result.getString("input") orelse "unknown";
+ // Use parsed values
+ const verbose = result.getBool("verbose") orelse false;
+ const output = result.getString("output") orelse "output.txt";
+ const input = result.getString("input") orelse "unknown";
 
-    if (verbose) {
-        std.debug.print("Processing {s} -> {s}\n", .{ input, output });
-    }
+ if (verbose) {
+ std.debug.print("Processing {s} -> {s}\n", .{ input, output });
+ }
 }
 ```
 
@@ -185,10 +180,10 @@ pub fn main(init: std.process.Init) !void {
 > In Zig 0.17, the main function signature is `pub fn main(init: std.process.Init) !void`.
 > The `init` parameter gives you the full process context used by `args.zig`:
 >
-> - **`init.arena.allocator()`** — Arena allocator for the process lifetime, freed automatically on exit
-> - **`init.minimal.args`** — Command-line arguments as Zig sees them at startup
-> - **`init.io`** — I/O context for stdin, stdout, and stderr
-> - **`init.environ_map`** — Environment variables for process-aware parsing
+> - **`init.arena.allocator()`** - Arena allocator for the process lifetime, freed automatically on exit
+> - **`init.minimal.args`** - Command-line arguments as Zig sees them at startup
+> - **`init.io`** - I/O context for stdin, stdout, and stderr
+> - **`init.environ_map`** - Environment variables for process-aware parsing
 >
 > This is the recommended path because `parser.parseProcess(init)` can use the process args, I/O, and environment map directly.
 
@@ -198,19 +193,19 @@ If you prefer not to use `std.process.Init`, you can use `c_allocator`:
 
 ```zig
 pub fn main() !void {
-    const allocator = std.heap.c_allocator;
-    
-    var parser = try args.ArgumentParser.init(allocator, .{ .name = "myapp" });
-    defer parser.deinit();
-    
-    // Add arguments...
-    
-    // Parse with explicit args
-    const argv = try std.process.argsAlloc(allocator);
-    defer std.process.argsFree(allocator, argv);
-    
-    var result = try parser.parse(argv[1..]);
-    defer result.deinit();
+ const allocator = std.heap.c_allocator;
+
+ var parser = try args.ArgumentParser.init(allocator, .{ .name = "myapp" });
+ defer parser.deinit();
+
+ // Add arguments...
+
+ // Parse with explicit args
+ const argv = try std.process.argsAlloc(allocator);
+ defer std.process.argsFree(allocator, argv);
+
+ var result = try parser.parse(argv[1..]);
+ defer result.deinit();
 }
 ```
 
@@ -246,15 +241,15 @@ try parser.addOption("config", .{ .short = 'c', .help = "Config file" });
 
 // Integer option
 try parser.addOption("count", .{
-    .short = 'n',
-    .value_type = .int,
-    .default = "10",
+ .short = 'n',
+ .value_type = .int,
+ .default = "10",
 });
 
 // Choice option
 try parser.addOption("format", .{
-    .short = 'f',
-    .choices = &[_][]const u8{ "json", "xml", "csv" },
+ .short = 'f',
+ .choices = &[_][]const u8{ "json", "xml", "csv" },
 });
 ```
 
@@ -272,17 +267,17 @@ const verbosity = result.get("verbose").?.counter; // = 3
 
 ```zig
 try parser.addSubcommand(.{
-    .name = "clone",
-    .help = "Clone a repository",
-    .args = &[_]args.ArgSpec{
-        .{ .name = "url", .positional = true, .required = true },
-        .{ .name = "depth", .short = 'd', .long = "depth", .value_type = .int },
-    },
+ .name = "clone",
+ .help = "Clone a repository",
+ .args = &[_]args.ArgSpec{
+ .{ .name = "url", .positional = true, .required = true },
+ .{ .name = "depth", .short = 'd', .long = "depth", .value_type = .int },
+ },
 });
 
 try parser.addSubcommand(.{
-    .name = "init",
-    .help = "Initialize a new repository",
+ .name = "init",
+ .help = "Initialize a new repository",
 });
 ```
 
@@ -300,8 +295,8 @@ std.debug.print("{s}", .{bash_script});
 
 ```zig
 try parser.addOption("token", .{
-    .help = "API token",
-    .env_var = "API_TOKEN",  // Falls back to $API_TOKEN
+ .help = "API token",
+ .env_var = "API_TOKEN", // Falls back to $API_TOKEN
 });
 ```
 
@@ -328,13 +323,13 @@ try parser.addAbsolutePathOption("workspace", .{});
 try parser.addJsonOption("payload", .{});
 
 try parser.addOption("retries", .{
-    .value_type = .int,
-    .validator = args.Validators.intRange(1, 10),
-    .default = "3",
+ .value_type = .int,
+ .validator = args.Validators.intRange(1, 10),
+ .default = "3",
 });
 
 try parser.addOption("peer", .{
-    .validator = args.Validators.anyIp,
+ .validator = args.Validators.anyIp,
 });
 
 var result = try parser.parseProcess(init);
@@ -378,8 +373,8 @@ Use helpers to quickly model common command patterns:
 
 ```zig
 try parser.addSelectOrAllCsv(.{
-    .select_short = 's',
-    .all_short = 'a',
+ .select_short = 's',
+ .all_short = 'a',
 });
 ```
 
@@ -389,9 +384,9 @@ Normalize selections into canonical values:
 
 ```zig
 var resolved = try args.resolveSelectOrAllStrict(allocator, &result, .{
-    .choices = &[_][]const u8{ "users", "groups", "logs" },
-    .allow_prefix_match = true,
-    .dedupe = true,
+ .choices = &[_][]const u8{ "users", "groups", "logs" },
+ .allow_prefix_match = true,
+ .dedupe = true,
 });
 defer resolved.deinit();
 ```
@@ -402,10 +397,10 @@ Resolve selection from parsed args or ask the user when missing:
 
 ```zig
 const decision = try args.resolveSelectOrAllWithPrompt(&parsed, .{
-    .question = "Select target",
-    .choices = &[_][]const u8{ "users", "groups", "logs" },
-    .default_choice = "users",
-    .allow_all = true,
+ .question = "Select target",
+ .choices = &[_][]const u8{ "users", "groups", "logs" },
+ .default_choice = "users",
+ .allow_all = true,
 }, init.io);
 ```
 
@@ -427,8 +422,8 @@ For stricter behavior (choice normalization, deduplication, and conflict checks)
 
 ```zig
 var strict_filters = try args.resolveIncludeExcludeStrict(allocator, &parsed, .{
-    .choices = &[_][]const u8{ "users", "groups", "logs" },
-    .all_keyword = "all",
+ .choices = &[_][]const u8{ "users", "groups", "logs" },
+ .all_keyword = "all",
 });
 defer strict_filters.deinit();
 ```
@@ -439,20 +434,20 @@ Use dedicated helpers for path/file/directory workflows:
 
 ```zig
 try parser.addFileOptionWithExtensions("input", &[_][]const u8{ "json", "yaml", "toml" }, .{
-    .short = 'i',
-    .must_exist = false,
+ .short = 'i',
+ .must_exist = false,
 });
 
 try parser.addDirectoryOption("workspace", .{
-    .short = 'w',
-    .must_exist = false,
+ .short = 'w',
+ .must_exist = false,
 });
 
 const output_name_validator = args.Validators.filePolicy(&[_][]const u8{"json"}, false, 3, 64);
 
 try parser.addFileNameOption("output-name", .{
-    .short = 'o',
-    .validator = output_name_validator,
+ .short = 'o',
+ .validator = output_name_validator,
 });
 ```
 
@@ -460,8 +455,8 @@ You can still compose validators manually when needed:
 
 ```zig
 const custom_validator = args.Validators.all(&[_]args.ValidatorFn{
-    args.Validators.fileName,
-    args.Validators.fileNameLength(3, 64),
+ args.Validators.fileName,
+ args.Validators.fileNameLength(3, 64),
 });
 ```
 
@@ -470,7 +465,7 @@ const custom_validator = args.Validators.all(&[_]args.ValidatorFn{
 ```zig
 // Create a named group
 try parser.addArgumentGroup("Server Options", .{
-    .description = "Configuration for the server",
+ .description = "Configuration for the server",
 });
 
 // Arguments added after will belong to this group
@@ -485,8 +480,8 @@ parser.setGroup(null);
 
 ```zig
 try parser.addArgumentGroup("Mode", .{
-    .exclusive = true,
-    .required = true, // User MUST choose exactly one
+ .exclusive = true,
+ .required = true, // User MUST choose exactly one
 });
 
 try parser.addFlag("interactive", .{ .short = 'i' });
@@ -497,21 +492,21 @@ try parser.addFlag("batch", .{ .short = 'b' });
 
 ```zig
 fn validateUser(val: []const u8) args.validation.ValidationResult {
-    if (val.len < 3) return .{ .err = "username too short" };
-    return .{ .ok = {} };
+ if (val.len < 3) return .{ .err = "username too short" };
+ return .{ .ok = {} };
 }
 
 try parser.addOption("user", .{
-    .help = "Username",
-    .validator = validateUser,
+ .help = "Username",
+ .validator = validateUser,
 });
 
 // See examples/custom_parsing.zig for complex format validation
 // e.g. --mode 1920x1080@60Hz
 try parser.addOption("mode", .{
-    .help = "Display mode",
-    .validator = validateMode,
-    .metavar = "<W>x<H>[@<R>Hz]",
+ .help = "Display mode",
+ .validator = validateMode,
+ .metavar = "<W>x<H>[@<R>Hz]",
 });
 ```
 
@@ -521,11 +516,11 @@ You can define multiple names (aliases) for a single argument:
 
 ```zig
 try parser.addArg(.{
-    .name = "verbose",
-    .long = "verbose",
-    .aliases = &[_][]const u8{ "v", "loud", "debug" },
-    .action = .store_true,
-    .help = "Enable verbose output",
+ .name = "verbose",
+ .long = "verbose",
+ .aliases = &[_][]const u8{ "v", "loud", "debug" },
+ .action = .store_true,
+ .help = "Enable verbose output",
 });
 ```
 
@@ -535,16 +530,16 @@ Trigger a function immediately when an argument is parsed:
 
 ```zig
 fn onOutput(name: []const u8, value: ?[]const u8) void {
-    std.debug.print("Option {s} received value: {s}\n", .{name, value orelse "null"});
+ std.debug.print("Option {s} received value: {s}\n", .{name, value orelse "null"});
 }
 
 // ...
 
 try parser.addArg(.{
-    .name = "output",
-    .long = "output",
-    .action = .callback,
-    .callback = onOutput,
+ .name = "output",
+ .long = "output",
+ .action = .callback,
+ .callback = onOutput,
 });
 ```
 
@@ -554,16 +549,16 @@ Define your CLI interface using a native Zig struct. Fields with defaults are au
 
 ```zig
 const Config = struct {
-    verbose: bool,
-    output: ?[]const u8,
-    count: i32,
-    host: []const u8 = "localhost",
-    port: u32 = 8080,
+ verbose: bool,
+ output: ?[]const u8,
+ count: i32,
+ host: []const u8 = "localhost",
+ port: u32 = 8080,
 };
 
 // Parse directly into the struct
 var parsed = try args.parseInto(allocator, Config, .{
-    .name = "myapp",
+ .name = "myapp",
 }, null, init);
 defer parsed.deinit();
 
@@ -577,35 +572,35 @@ Use `addIntOption`, `addFloatOption`, and `addUintOption` for type-safe numeric 
 
 ```zig
 try parser.addIntOption("retries", .{
-    .short = 'r',
-    .help = "Retry count",
-    .default = "3",
+ .short = 'r',
+ .help = "Retry count",
+ .default = "3",
 });
 
 try parser.addFloatOption("threshold", .{
-    .short = 't',
-    .help = "Confidence threshold",
-    .default = "0.75",
+ .short = 't',
+ .help = "Confidence threshold",
+ .default = "0.75",
 });
 
 try parser.addUintOption("threads", .{
-    .short = 'p',
-    .help = "Worker thread count (1-64)",
-    .default = "4",
-    .min = 1,    // Minimum value
-    .max = 64,   // Maximum value
+ .short = 'p',
+ .help = "Worker thread count (1-64)",
+ .default = "4",
+ .min = 1, // Minimum value
+ .max = 64, // Maximum value
 });
 ```
 
 ### Hex Decode Option
 
-Pass binary data as hex strings — useful for keys, hashes, and small payloads:
+Pass binary data as hex strings - useful for keys, hashes, and small payloads:
 
 ```zig
 try parser.addHexOption("key", .{
-    .short = 'k',
-    .help = "Hex-encoded key material",
-    .required = true,
+ .short = 'k',
+ .help = "Hex-encoded key material",
+ .required = true,
 });
 
 var result = try parser.parseProcess(init);
@@ -620,8 +615,8 @@ The `addLogLevel` helper wires `--verbose` (increments) and `--quiet` (decrement
 
 ```zig
 try parser.addLogLevel(
-    .{ .short = 'v', .dest = "verbosity" },
-    .{ .short = 'q', .dest = "verbosity" },
+ .{ .short = 'v', .dest = "verbosity" },
+ .{ .short = 'q', .dest = "verbosity" },
 );
 
 var result = try parser.parseProcess(init);
@@ -638,15 +633,15 @@ Enum struct fields are automatically converted to `--flag` choices. Fields with 
 const LogLevel = enum { debug, info, warn, err };
 
 const Config = struct {
-    verbose: bool = false,
-    log_level: LogLevel = .info,
-    port: u32 = 8080,
-    timeout: f64 = 30.0,
-    host: []const u8 = "localhost",
+ verbose: bool = false,
+ log_level: LogLevel = .info,
+ port: u32 = 8080,
+ timeout: f64 = 30.0,
+ host: []const u8 = "localhost",
 };
 
 var parsed = try args.parseInto(allocator, Config, .{
-    .name = "myapp",
+ .name = "myapp",
 }, null, init);
 defer parsed.deinit();
 
@@ -661,24 +656,22 @@ Use `env_var`, `env_prefix` config, and `fromEnvOrDefault` for flexible configur
 
 ```zig
 var parser = try args.ArgumentParser.init(allocator, .{
-    .name = "app",
-    // Auto-derives env vars: MYAPP_DB_HOST, MYAPP_DB_PORT, etc.
-    .config = .{ .env_prefix = "MYAPP" },
+ .name = "app",
+ // Auto-derives env vars: MYAPP_DB_HOST, MYAPP_DB_PORT, etc.
+ .config = .{ .env_prefix = "MYAPP" },
 });
 
 try parser.addOption("db-host", .{
-    .short = 'h',
-    .env_var = "MYAPP_DB_HOST",  // Explicit env var
-    .default = "localhost",
+ .short = 'h',
+ .env_var = "MYAPP_DB_HOST", // Explicit env var
+ .default = "localhost",
 });
 
 // Explicit env var with fallback default
 try parser.fromEnvOrDefault("api-key", "MYAPP_API_KEY", "no-key-set", .{
-    .help = "API key (from MYAPP_API_KEY env var)",
+ .help = "API key (from MYAPP_API_KEY env var)",
 });
 ```
-
-
 
 ## Configuration
 
@@ -686,8 +679,8 @@ Every `Config` field has a default, so you only override what you need:
 
 ```zig
 var parser = try args.ArgumentParser.init(allocator, .{
-    .name = "myapp",
-    .config = .{ .use_colors = false, .silent_errors = true },
+ .name = "myapp",
+ .config = .{ .use_colors = false, .silent_errors = true },
 });
 ```
 
@@ -802,7 +795,6 @@ Typical results on modern hardware (10,000 iterations, ReleaseFast, Windows x86_
 | Format Validation | ~0.73 μs | ~1,372,000 ops/sec |
 | Extension Validation | ~0.65 μs | ~1,540,000 ops/sec |
 
-
 > [!NOTE]
 > Results vary based on hardware and system load. Tested on Windows x86_64 with Zig 0.17.1.
 > If you want the latest release benchmarks, you can find them on the repository [releases](https://github.com/muhammad-fiaz/args.zig/releases).
@@ -847,9 +839,4 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 ## Support
 
-If you find this project helpful, consider supporting it:
-
-- Star this repository
-- Report bugs and suggest features
-- [Sponsor on GitHub](https://github.com/sponsors/muhammad-fiaz)
-- [Buy me a coffee](https://pay.muhammadfiaz.com)
+If this project helps you, support its development through [GitHub Sponsors](https://github.com/sponsors/muhammad-fiaz).
