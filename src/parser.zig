@@ -166,11 +166,17 @@ pub const Parser = struct {
                         for (self.spec.subcommands) |sub| {
                             if (sub.matches(tok.raw)) {
                                 result.subcommand = sub.name;
-                                var sub_parser = try Parser.init(self.allocator, .{
-                                    .name = sub.name,
-                                    .args = sub.args,
-                                    .subcommands = sub.subcommands,
-                                }, self.io, self.env_map);
+                                var sub_parser = try Parser.initWithConfig(
+                                    self.allocator,
+                                    .{
+                                        .name = sub.name,
+                                        .args = sub.args,
+                                        .subcommands = sub.subcommands,
+                                    },
+                                    self.io,
+                                    self.env_map,
+                                    self.cfg,
+                                );
                                 defer sub_parser.deinit();
                                 var sub_result = try sub_parser.parse(tokenizer.remaining());
                                 errdefer sub_result.deinit();
