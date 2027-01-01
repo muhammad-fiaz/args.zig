@@ -166,10 +166,22 @@ pub const Parser = struct {
                         for (self.spec.subcommands) |sub| {
                             if (sub.matches(tok.raw)) {
                                 result.subcommand = sub.name;
+
+                                const combined_name: []const u8 = try std.mem.concat(
+                                    self.allocator,
+                                    u8,
+                                    &.{
+                                        self.spec.name,
+                                        " ",
+                                        sub.name,
+                                    },
+                                );
+                                defer self.allocator.free(combined_name);
+
                                 var sub_parser = try Parser.initWithConfig(
                                     self.allocator,
                                     .{
-                                        .name = sub.name,
+                                        .name = combined_name,
                                         .args = sub.args,
                                         .subcommands = sub.subcommands,
                                     },
